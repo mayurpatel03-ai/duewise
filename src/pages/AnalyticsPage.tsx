@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AppShell } from '@/src/components/layout/AppShell';
 import { useAppState } from '@/src/context/AppStateContext';
 import type { AppRoute } from '@/src/types';
+import { formatDueDateLabel, parseDueDateTime } from '@/src/utils/dateUtils';
 
 interface AnalyticsPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -9,47 +10,123 @@ interface AnalyticsPageProps {
 
 type Timeframe = 'quarter' | '30d' | 'week';
 
-const TIMEFRAME_STATS: Record<
-  Timeframe,
-  { sub: string; rate: string; hours: string; lead: string }
-> = {
-  quarter: {
-    sub: 'Fall Quarter 2026 • Weeks 1–11 performance summary.',
-    rate: '96.2%',
-    hours: '16.4 hrs',
-    lead: '18.5 hrs',
-  },
-  '30d': {
-    sub: 'Last 30 days • Nov 6 – Dec 6 performance summary.',
-    rate: '98.0%',
-    hours: '17.2 hrs',
-    lead: '21.0 hrs',
-  },
-  week: {
-    sub: 'Week 11 • Dec 1 – Dec 6 performance summary.',
-    rate: '100%',
-    hours: '15.0 hrs',
-    lead: '24.5 hrs',
-  },
-};
-
 export function AnalyticsPage({ onNavigate }: AnalyticsPageProps) {
-  const { courses, assignments } = useAppState();
+  const { courses, assignments, profile } = useAppState();
   const [timeframe, setTimeframe] = useState<Timeframe>('quarter');
-  const activeStats = TIMEFRAME_STATS[timeframe];
 
-  const courseBreakdown = courses.map((course) => {
-    const assignedHours = assignments
-      .filter((a) => a.courseCode === course.code)
-      .reduce((sum, a) => sum + a.estimatedHours, 0);
-    const hours = course.totalHoursLogged > 0 ? course.totalHoursLogged : assignedHours;
+  const filteredAssignments = useMemo(() => {
+    if (timeframe === 'quarter') return assignments;
+    const now = Date.now();
+    const daysWindow = timeframe === 'week' ? 7 : 30;
+    const minMs = now - daysWindow * 24 * 3600 * 1000;
+    const maxMs = now + daysWindow * 24 * 3600 * 1000;
+    return assignments.filter((a) => {
+      const dueMs = parseDueDateTime(a.dueDate, a.dueTime).getTime();
+      return dueMs >= minMs && dueMs <= maxMs;
+    });
+  }, [assignments, timeframe]);
+
+  const stats = useMemo(() => {
+    const total = filteredAssignments.length;
+    const completed = filteredAssignments.filter((a) => a.status === 'completed');
+    const active = filteredAssignments.filter((a) => a.status !== 'completed');
+    const totalHours = filteredAssignments.reduce((sum, a) => sum + a.estimatedHours, 0);
+    const completedHours = completed.reduce((sum, a) => sum + a.estimatedHours, 0);
+    const remainingHours = active.reduce((sum, a) => sum + a.estimatedHours, 0);
+    const completionRate = total > 0 ? Math.round((completed.length / total) * 100) : 0;
+
+    const sub =
+      timeframe === 'week'
+        ? `${profile.term} • Current 7-day window summary.`
+        : timeframe === '30d'
+          ? `${profile.term} • 30-day window summary.`
+          : `${profile.term} • Full assignment summary.`;
+
     return {
-      ...course,
-      displayHours: hours,
+      sub,
+      total,
+      completedCount: completed.length,
+      activeCount: active.length,
+      completionRate,
+      totalHours,
+      completedHours,
+      remainingHours,
     };
-  });
+  }, [filteredAssignments, timeframe, profile.term]);
+
+  const courseBreakdown = useMemo(() => {
+    const knownCodes = new Set(courses.map((c) => c.code));
+    const extraCodes = Array.from(
+      new Set(
+        filteredAssignments
+          .map((a) => a.courseCode)
+          .filter((code) => !knownCodes.has(code))
+      )
+    );
+
+    const rows = [
+      ...courses.map((course) => ({
+        code: course.code,
+        fullName: course.fullName,
+        colorTone: course.colorTone,
+      })),
+      ...extraCodes.map((code) => ({
+        code,
+        fullName: code,
+        colorTone: 'primary' as const,
+      })),
+    ];
+
+    return rows.map((course) => {
+      const assignedHours = filteredAssignments
+        .filter((a) => a.courseCode === course.code)
+        .reduce((sum, a) => sum + a.estimatedHours, 0);
+      return {
+        ...course,
+        displayHours: assignedHours,
+      };
+    });
+  }, [courses, filteredAssignments]);
 
   const maxCourseHours = Math.max(1, ...courseBreakdown.map((c) => c.displayHours));
+
+  const recentCompleted = useMemo(() => {
+    return assignments
+      .filter((a) => a.status === 'completed')
+      .sort(
+        (a, b) =>
+          parseDueDateTime(b.dueDate, b.dueTime).getTime() -
+          parseDueDateTime(a.dueDate, a.dueTime).getTime()
+      )
+      .slice(0, 5);
+  }, [assignments]);
+
+  const statusBreakdown = useMemo(() => {
+    const total = Math.max(1, filteredAssignments.length);
+    const notStarted = filteredAssignments.filter((a) => a.status === 'not-started').length;
+    const inProgress = filteredAssignments.filter((a) => a.status === 'in-progress').length;
+    const completed = filteredAssignments.filter((a) => a.status === 'completed').length;
+    return [
+      {
+        label: 'Not Started',
+        count: notStarted,
+        pct: Math.round((notStarted / total) * 100),
+        barClass: 'bg-light-surface-variant dark:bg-dark-surface-variant',
+      },
+      {
+        label: 'In Progress',
+        count: inProgress,
+        pct: Math.round((inProgress / total) * 100),
+        barClass: 'bg-light-secondary dark:bg-dark-secondary',
+      },
+      {
+        label: 'Completed',
+        count: completed,
+        pct: Math.round((completed / total) * 100),
+        barClass: 'bg-light-primary dark:bg-dark-primary',
+      },
+    ];
+  }, [filteredAssignments]);
 
   return (
     <AppShell title="Analytics" currentRoute="analytics" onNavigate={onNavigate}>
@@ -60,7 +137,7 @@ export function AnalyticsPage({ onNavigate }: AnalyticsPageProps) {
               Academic productivity
             </h1>
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              {activeStats.sub}
+              {stats.sub}
             </p>
           </div>
           <select
@@ -69,9 +146,9 @@ export function AnalyticsPage({ onNavigate }: AnalyticsPageProps) {
             aria-label="Timeframe"
             className="px-3.5 py-2 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container font-body text-body-md focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none"
           >
-            <option value="quarter">Fall Quarter 2026</option>
-            <option value="30d">Last 30 days</option>
-            <option value="week">This week</option>
+            <option value="quarter">All assignments</option>
+            <option value="30d">±30 days window</option>
+            <option value="week">This week (±7 days)</option>
           </select>
         </div>
 
@@ -79,124 +156,85 @@ export function AnalyticsPage({ onNavigate }: AnalyticsPageProps) {
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
           <article className="p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-2">
             <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              On-time submission rate
+              Completion rate
             </span>
             <span className="font-headline text-display-md-mobile md:text-display-md tabular-nums text-light-primary dark:text-dark-primary">
-              {activeStats.rate}
+              {stats.completionRate}%
             </span>
-            <span className="font-body text-body-sm text-success">+4.1% vs. Spring 2026</span>
+            <span className="font-body text-body-sm text-success">
+              {stats.completedCount} of {stats.total} assignments completed
+            </span>
           </article>
+
           <article className="p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-2">
             <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Weekly focus average
+              Total estimated workload
             </span>
             <span className="font-headline text-display-md-mobile md:text-display-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
-              {activeStats.hours}
+              {stats.totalHours.toFixed(1)} hrs
             </span>
             <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Peak focus: Tue &amp; Thu evenings
+              {stats.remainingHours.toFixed(1)} hrs still active
             </span>
           </article>
+
           <article className="p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-2">
             <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Avg. lead time before due
+              Completed study hours
             </span>
             <span className="font-headline text-display-md-mobile md:text-display-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
-              {activeStats.lead}
+              {stats.completedHours.toFixed(1)} hrs
             </span>
-            <span className="font-body text-body-sm text-success">Zero late submissions in Nov</span>
+            <span className="font-body text-body-sm text-success">
+              {stats.activeCount} active {stats.activeCount === 1 ? 'task' : 'tasks'} remaining
+            </span>
           </article>
         </section>
 
-        {/* Weekly Trend SVG Chart */}
+        {/* Status Distribution */}
         <section className="p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                On-time completion trajectory
+                Assignment status breakdown
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Weekly percentage of assignments submitted before deadline (Weeks 6–11)
+                Live breakdown across all assignments synced in your planner
               </p>
             </div>
             <span className="px-3 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
-              Steady upward trend
+              {stats.total} total tracked
             </span>
           </div>
-          <div className="w-full overflow-x-auto">
-            <svg
-              viewBox="0 0 640 160"
-              className="w-full min-w-[480px] h-40 text-light-primary dark:text-dark-primary"
-              aria-label="On-time completion trajectory chart"
-            >
-              <line
-                x1="40"
-                y1="25"
-                x2="610"
-                y2="25"
-                stroke="currentColor"
-                strokeOpacity="0.12"
-                strokeDasharray="4 4"
-              />
-              <line
-                x1="40"
-                y1="70"
-                x2="610"
-                y2="70"
-                stroke="currentColor"
-                strokeOpacity="0.12"
-                strokeDasharray="4 4"
-              />
-              <line
-                x1="40"
-                y1="115"
-                x2="610"
-                y2="115"
-                stroke="currentColor"
-                strokeOpacity="0.12"
-                strokeDasharray="4 4"
-              />
-              <polyline
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points="60,105 166,88 272,72 378,56 484,42 590,30"
-              />
-              <circle cx="60" cy="105" r="5" fill="currentColor" />
-              <circle cx="166" cy="88" r="5" fill="currentColor" />
-              <circle cx="272" cy="72" r="5" fill="currentColor" />
-              <circle cx="378" cy="56" r="5" fill="currentColor" />
-              <circle cx="484" cy="42" r="5" fill="currentColor" />
-              <circle cx="590" cy="30" r="6" fill="currentColor" />
-              <text x="50" y="145" fill="currentColor" fontSize="11" opacity="0.7">
-                Wk 6 (86%)
-              </text>
-              <text x="156" y="145" fill="currentColor" fontSize="11" opacity="0.7">
-                Wk 7 (89%)
-              </text>
-              <text x="262" y="145" fill="currentColor" fontSize="11" opacity="0.7">
-                Wk 8 (91%)
-              </text>
-              <text x="368" y="145" fill="currentColor" fontSize="11" opacity="0.7">
-                Wk 9 (93%)
-              </text>
-              <text x="470" y="145" fill="currentColor" fontSize="11" opacity="0.7">
-                Wk 10 (95%)
-              </text>
-              <text x="568" y="145" fill="currentColor" fontSize="11" fontWeight="600">
-                Wk 11 (96%)
-              </text>
-            </svg>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {statusBreakdown.map((item) => (
+              <div
+                key={item.label}
+                className="p-4 rounded bg-light-surface-container-low dark:bg-dark-surface-container-high flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-label-md">{item.label}</span>
+                  <span className="font-mono text-mono-sm tabular-nums">
+                    {item.count} ({stats.total > 0 ? `${item.pct}%` : '0%'})
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${item.barClass}`}
+                    style={{ width: `${stats.total > 0 ? item.pct : 0}%` }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
         </section>
 
-        {/* Course Workload Breakdown */}
+        {/* Course Workload Breakdown & Recent Completed Milestones */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <article className="lg:col-span-7 p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-5">
             <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-              Hours invested by course
+              Estimated hours by subject
             </h2>
             <div className="flex flex-col gap-4">
               {courseBreakdown.map((course) => {
@@ -233,30 +271,32 @@ export function AnalyticsPage({ onNavigate }: AnalyticsPageProps) {
 
           <article className="lg:col-span-5 p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-4">
             <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-              Recent milestones
+              Completed milestones
             </h2>
-            <div className="flex flex-col gap-3">
-              {[
-                { title: 'Graph Traversal Reflection', sub: 'CS-301 • Dec 4' },
-                { title: 'Titration Lab Data Analysis', sub: 'CHEM-212 • Dec 1' },
-                { title: 'Fiscal Multiplier Memo', sub: 'ECON-204 • Nov 28' },
-              ].map((m) => (
-                <div
-                  key={m.title}
-                  className="p-3.5 rounded bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center justify-between"
-                >
-                  <div>
-                    <p className="font-label text-label-md">{m.title}</p>
-                    <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      {m.sub}
-                    </p>
+            {recentCompleted.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Complete an assignment in your planner to see your finished milestones here.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {recentCompleted.map((m) => (
+                  <div
+                    key={m.id}
+                    className="p-3.5 rounded bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-label text-label-md truncate">{m.title}</p>
+                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {m.courseCode} • {formatDueDateLabel(m.dueDate, m.dueTime).replace('Due ', '')}
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm shrink-0">
+                      Done
+                    </span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
-                    On time
-                  </span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </article>
         </section>
       </main>

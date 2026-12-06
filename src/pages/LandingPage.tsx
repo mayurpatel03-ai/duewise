@@ -253,8 +253,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                 Ready to organize your Fall 2026 workload?
               </h2>
               <p className="font-body text-body-lg opacity-90">
-                Jump straight into Maya Lin’s sample workspace or create your own student account in
-                30 seconds.
+                Sign in to your student planner or create your own DueWise account in 30 seconds.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-4 shrink-0">
@@ -263,7 +262,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                 onClick={() => onNavigate('dashboard')}
                 className="inline-flex items-center gap-2 px-6 py-3 rounded bg-light-surface-container-lowest text-light-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-150 whitespace-nowrap dw-focus"
               >
-                <span>Launch sample workspace</span>
+                <span>Open planner</span>
                 <Icon name="arrow_forward" className="text-[18px]" />
               </button>
               <button

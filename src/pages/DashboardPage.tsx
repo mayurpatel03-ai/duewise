@@ -3,18 +3,20 @@ import { Icon } from '@/src/components/common/Icon';
 import { PriorityBadge } from '@/src/components/common/PriorityBadge';
 import { AppShell } from '@/src/components/layout/AppShell';
 import { useAppState } from '@/src/context/AppStateContext';
-import { WEEKLY_WORKLOAD_DAYS } from '@/src/data/sampleData';
 import type { AppRoute, CourseCode } from '@/src/types';
 import {
   formatDueDateLabel,
   getPriorityWeight,
   getTimeRemainingLabel,
   parseDueDateTime,
+  toIsoDate,
 } from '@/src/utils/dateUtils';
 
 interface DashboardPageProps {
   onNavigate: (route: AppRoute, options?: { assignmentId?: string; prefillDate?: string }) => void;
 }
+
+const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function DashboardPage({ onNavigate }: DashboardPageProps) {
   const {
@@ -22,7 +24,9 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     courses,
     profile,
     preferences,
+    studyBlocks,
     semesterStats,
+    authStatus,
     addAssignment,
     toggleAssignmentComplete,
   } = useAppState();
@@ -31,6 +35,34 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
   const [quickTitle, setQuickTitle] = useState('');
   const [quickCourse, setQuickCourse] = useState<CourseCode>(courses[0]?.code ?? 'CS-301');
   const [recentlyAddedIds, setRecentlyAddedIds] = useState<Set<string>>(new Set());
+
+  const today = useMemo(() => new Date(), []);
+  const todayIso = useMemo(
+    () => toIsoDate(today.getFullYear(), today.getMonth(), today.getDate()),
+    [today]
+  );
+  const tomorrowIso = useMemo(() => {
+    const t = new Date(today);
+    t.setDate(t.getDate() + 1);
+    return toIsoDate(t.getFullYear(), t.getMonth(), t.getDate());
+  }, [today]);
+
+  const greetingLabel = useMemo(() => {
+    const hour = today.getHours();
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  }, [today]);
+
+  const todayDisplay = useMemo(
+    () =>
+      today.toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+      }),
+    [today]
+  );
 
   useEffect(() => {
     if (courses.length > 0 && !courses.some((c) => c.code === quickCourse)) {
@@ -62,12 +94,10 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
   }, [assignments, searchQuery, recentlyAddedIds]);
 
   const priorityTasks = useMemo(() => {
-    // Show top priority active items (with recently added items surfaced first)
     const prioritized = [...activeAssignments].sort((a, b) => {
       const aRecent = recentlyAddedIds.has(a.id) ? 1 : 0;
       const bRecent = recentlyAddedIds.has(b.id) ? 1 : 0;
       if (aRecent !== bRecent) return bRecent - aRecent;
-      // Keep urgent/high/soonest visible on dashboard
       return (
         parseDueDateTime(a.dueDate, a.dueTime).getTime() -
         parseDueDateTime(b.dueDate, b.dueTime).getTime()
@@ -89,12 +119,53 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   const urgentTodayCount = useMemo(() => {
     return assignments.filter(
-      (a) => a.status !== 'completed' && a.dueDate === '2026-12-06'
+      (a) => a.status !== 'completed' && a.dueDate === todayIso
     ).length;
-  }, [assignments]);
+  }, [assignments, todayIso]);
+
+  const weeklyWorkloadDays = useMemo(() => {
+    const dow = today.getDay(); // 0=Sun..6=Sat
+    const mondayOffset = dow === 0 ? -6 : 1 - dow;
+    const monday = new Date(today);
+    monday.setDate(today.getDate() + mondayOffset);
+
+    const rawDays = WEEKDAY_NAMES.map((day, idx) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + idx);
+      const iso = toIsoDate(d.getFullYear(), d.getMonth(), d.getDate());
+      const assignmentHours = assignments
+        .filter((a) => a.status !== 'completed' && a.dueDate === iso)
+        .reduce((sum, a) => sum + a.estimatedHours, 0);
+      const blockHours = studyBlocks
+        .filter((b) => b.date === iso)
+        .reduce((sum, b) => sum + b.hours, 0);
+      const hours = Number((assignmentHours + blockHours).toFixed(1));
+      const primaryCourse =
+        assignments.find((a) => a.status !== 'completed' && a.dueDate === iso)?.courseCode ??
+        studyBlocks.find((b) => b.date === iso)?.courseCode ??
+        'No tasks';
+
+      return {
+        day,
+        iso,
+        hours,
+        course: primaryCourse,
+      };
+    });
+
+    const maxHours = Math.max(0, ...rawDays.map((d) => d.hours));
+    return rawDays.map((d) => ({
+      ...d,
+      isPeak: maxHours > 0 && d.hours === maxHours,
+      isMuted: d.hours === 0,
+    }));
+  }, [assignments, studyBlocks, today]);
 
   const nextDue = upcomingDeadlines[0];
-  const firstName = profile.fullName.split(' ')[0] || 'Maya';
+  const firstName = profile.fullName.split(' ')[0] || 'Student';
+  const totalChartHours = weeklyWorkloadDays.reduce((sum, d) => sum + d.hours, 0);
+  const maxDayHours = Math.max(3.5, ...weeklyWorkloadDays.map((d) => d.hours));
+  const dailyGoal = Number((preferences.weeklyTargetHours / 7).toFixed(1));
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,7 +176,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       courseCode: quickCourse,
       status: 'in-progress',
       priority: 'medium',
-      dueDate: '2026-12-07',
+      dueDate: tomorrowIso,
       dueTime: '23:59',
       estimatedHours: 1.5,
       notes: 'Added via Dashboard quick-add.',
@@ -113,8 +184,6 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     setRecentlyAddedIds((prev) => new Set(prev).add(created.id));
     setQuickTitle('');
   };
-
-  const totalChartHours = WEEKLY_WORKLOAD_DAYS.reduce((sum, d) => sum + d.hours, 0);
 
   return (
     <AppShell
@@ -130,14 +199,17 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
         <section className="p-6 rounded-md dw-gradient-hero border border-light-outline-variant dark:border-dark-outline-variant flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="flex flex-col gap-1">
             <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
-              Sunday, Dec 6 • Week 11 of Fall Quarter
+              {todayDisplay} • {profile.term}
             </span>
             <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-              Good afternoon, {firstName}
+              {greetingLabel}, {firstName}
             </h1>
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              You have {activeAssignments.length} active deadlines this week and{' '}
-              {semesterStats.activeHoursRemaining.toFixed(1)} estimated study hours remaining.
+              {authStatus.syncing
+                ? 'Syncing your assignments from Supabase...'
+                : `You have ${activeAssignments.length} active ${
+                    activeAssignments.length === 1 ? 'deadline' : 'deadlines'
+                  } and ${semesterStats.activeHoursRemaining.toFixed(1)} estimated study hours remaining.`}
             </p>
           </div>
 
@@ -149,7 +221,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               type="text"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder="Quick-add: e.g., Read ECON-204 Ch. 9"
+              placeholder="Quick-add assignment title..."
               aria-label="Quick add assignment title"
               className="sm:w-72 px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none"
             />
@@ -216,18 +288,18 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                 {semesterStats.dueIn48HoursCount}
               </span>
               <span className="font-body text-body-sm text-light-secondary dark:text-dark-secondary tabular-nums">
-                {urgentTodayCount} urgent today
+                {urgentTodayCount} due today
               </span>
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              {nextDue ? `Next: ${nextDue.courseCode} ${nextDue.title}` : 'All caught up'}
+              {nextDue ? `Next: ${nextDue.courseCode} ${nextDue.title}` : 'No upcoming deadlines'}
             </p>
           </article>
 
           <article className="p-5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col justify-between gap-3 h-full">
             <div className="flex items-center justify-between">
               <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Weekly workload
+                Active workload
               </span>
               <span className="text-light-primary dark:text-dark-primary">
                 <Icon name="hourglass_top" className="text-[20px]" />
@@ -242,27 +314,30 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               </span>
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Balanced across 5 days
+              Across {activeAssignments.length} active{' '}
+              {activeAssignments.length === 1 ? 'task' : 'tasks'}
             </p>
           </article>
 
           <article className="p-5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col justify-between gap-3 h-full">
             <div className="flex items-center justify-between">
               <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                On-time streak
+                Completed tasks
               </span>
               <span className="text-success">
-                <Icon name="local_fire_department" className="text-[20px]" />
+                <Icon name="task_alt" className="text-[20px]" />
               </span>
             </div>
             <div className="flex items-baseline gap-2">
               <span className="font-headline text-headline-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
-                14 days
+                {semesterStats.doneCount}
               </span>
-              <span className="font-body text-body-sm text-success">Personal best</span>
+              <span className="font-body text-body-sm text-success">
+                {semesterStats.totalCount === 0 ? 'Ready to start' : `${semesterStats.progressPct}% done`}
+              </span>
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              96% on-time this term
+              {courses.length} active {courses.length === 1 ? 'subject' : 'subjects'} tracked
             </p>
           </article>
         </section>
@@ -290,13 +365,25 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                   <Icon name="task_alt" className="text-[22px]" />
                 </span>
                 <p className="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">
-                  {searchQuery ? 'No matching active tasks' : 'All priority deadlines complete'}
+                  {searchQuery
+                    ? 'No matching active tasks'
+                    : assignments.length === 0
+                      ? 'No assignments saved yet'
+                      : 'All priority deadlines complete'}
                 </p>
                 <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   {searchQuery
                     ? 'Try clearing your search or checking completed assignments.'
                     : 'Use quick-add above or create a new assignment to plan ahead.'}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('new-assignment')}
+                  className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 transition-opacity duration-150 dw-focus"
+                >
+                  <Icon name="add" className="text-[16px]" />
+                  <span>Create assignment</span>
+                </button>
               </div>
             ) : (
               <div className="flex flex-col gap-3">
@@ -367,17 +454,17 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             )}
           </section>
 
-          {/* Right Column: Weekly Workload Chart, Completion Trends & Upcoming Deadlines (5 cols) */}
+          {/* Right Column: Weekly Workload Chart, Completion Summary & Upcoming Deadlines (5 cols) */}
           <div className="lg:col-span-5 flex flex-col gap-6">
             {/* Weekly Workload Chart */}
             <section className="p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">
-                    Weekly workload
+                    This week’s workload
                   </h2>
                   <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Estimated study hours vs. 2.5h daily goal
+                    Due hours &amp; study blocks vs. {dailyGoal}h daily goal
                   </p>
                 </div>
                 <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums whitespace-nowrap">
@@ -386,8 +473,9 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               </div>
 
               <div className="grid grid-cols-7 gap-2 items-end h-36 pt-4 border-b border-light-outline-variant dark:border-dark-outline-variant pb-2">
-                {WEEKLY_WORKLOAD_DAYS.map((entry) => {
-                  const heightPx = Math.round((entry.hours / 3.5) * 96);
+                {weeklyWorkloadDays.map((entry) => {
+                  const heightPx =
+                    entry.hours > 0 ? Math.max(8, Math.round((entry.hours / maxDayHours) * 96)) : 4;
                   const barColor = entry.isPeak
                     ? 'bg-light-secondary dark:bg-dark-secondary'
                     : entry.isMuted
@@ -401,7 +489,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                     <div
                       key={entry.day}
                       className="flex flex-col items-center gap-1.5 h-full justify-end"
-                      title={`${entry.day}: ${entry.hours.toFixed(1)}h (${entry.course})`}
+                      title={`${entry.day} (${entry.iso}): ${entry.hours.toFixed(1)}h (${entry.course})`}
                     >
                       <span className={`font-mono text-mono-sm tabular-nums ${valueColor}`}>
                         {entry.hours.toFixed(1)}h
@@ -419,11 +507,11 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               </div>
             </section>
 
-            {/* Completion Trends Sparkline & Upcoming Deadlines */}
+            {/* Completion Summary & Upcoming Deadlines */}
             <section className="p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">
-                  Completion trends
+                  Completion overview
                 </h2>
                 <button
                   type="button"
@@ -437,31 +525,16 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               <div className="flex items-center justify-between gap-4 p-3.5 rounded bg-light-surface-container-low dark:bg-dark-surface-container-high">
                 <div className="flex flex-col gap-0.5">
                   <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
-                    +12% faster than Week 10
+                    {semesterStats.totalCount === 0
+                      ? 'Add your first deadline'
+                      : `${semesterStats.doneCount} of ${semesterStats.totalCount} assignments completed`}
                   </p>
                   <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Weeks 6–11 on-time trajectory
+                    Synced with your personal Supabase account
                   </p>
                 </div>
-                <svg
-                  width="96"
-                  height="32"
-                  viewBox="0 0 96 32"
-                  aria-label="On-time completion trend sparkline"
-                  className="text-light-primary dark:text-dark-primary shrink-0"
-                >
-                  <polyline
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points="4,26 22,22 40,18 58,13 76,9 92,5"
-                  />
-                  <circle cx="92" cy="5" r="3" fill="currentColor" />
-                </svg>
                 <span className="font-mono text-mono-md tabular-nums text-success shrink-0">
-                  96%
+                  {semesterStats.progressPct}%
                 </span>
               </div>
 

@@ -1,8 +1,14 @@
 import type { AssignmentPriority } from '@/src/types';
 
-// Reference "Today" matching Fall Quarter 2026 Week 11 context (Dec 6, 2026, 10:00 AM)
-export const REFERENCE_TODAY_ISO = '2026-12-06';
-export const REFERENCE_NOW = new Date('2026-12-06T10:00:00');
+function computeTodayIso(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${da}`;
+}
+
+export const REFERENCE_TODAY_ISO = computeTodayIso();
+export const REFERENCE_NOW = new Date();
 
 export function parseDueDateTime(dueDate: string, dueTime: string): Date {
   const safeTime = dueTime && dueTime.includes(':') ? dueTime : '23:59';
@@ -24,7 +30,7 @@ export function formatDueDateLabel(dueDate: string, dueTime: string): string {
 }
 
 export function formatTime12h(dueTime: string): string {
-  const dateObj = parseDueDateTime(REFERENCE_TODAY_ISO, dueTime);
+  const dateObj = parseDueDateTime(computeTodayIso(), dueTime);
   if (Number.isNaN(dateObj.getTime())) return dueTime;
   return dateObj.toLocaleTimeString('en-US', {
     hour: 'numeric',
@@ -44,18 +50,19 @@ export function formatShortSubmittedDate(dateStr: string): string {
 export function getTimeRemainingLabel(
   dueDate: string,
   dueTime: string,
-  referenceNow: Date = REFERENCE_NOW
+  referenceNow: Date = new Date()
 ): { label: string; urgency: 'overdue' | 'today' | 'soon' | 'normal'; hoursLeft: number } {
   const target = parseDueDateTime(dueDate, dueTime);
   const diffMs = target.getTime() - referenceNow.getTime();
   const totalMinutes = Math.floor(diffMs / 60000);
   const hoursLeft = diffMs / 3600000;
+  const todayIso = computeTodayIso(referenceNow);
 
   if (totalMinutes < 0) {
     return { label: 'Past due', urgency: 'overdue', hoursLeft };
   }
 
-  if (dueDate === REFERENCE_TODAY_ISO) {
+  if (dueDate === todayIso) {
     return { label: 'Today', urgency: 'today', hoursLeft };
   }
 

@@ -33,7 +33,7 @@ export function Sidebar({
   isOpenMobile,
   onCloseMobile,
 }: SidebarProps) {
-  const { profile, unreadNotificationCount } = useAppState();
+  const { profile, unreadNotificationCount, signOutSupabase } = useAppState();
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
@@ -164,7 +164,10 @@ export function Sidebar({
 
           <button
             type="button"
-            onClick={() => handleNavClick('signin')}
+            onClick={() => {
+              void signOutSupabase();
+              handleNavClick('signin');
+            }}
             aria-label="Sign out"
             className="p-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface dw-focus"
           >

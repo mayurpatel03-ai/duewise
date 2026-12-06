@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Icon } from '@/src/components/common/Icon';
 import { ThemeToggle } from '@/src/components/common/ThemeToggle';
 import { useAppState } from '@/src/context/AppStateContext';
+import { getSupabaseClient } from '@/src/lib/supabase';
 import type { AppRoute } from '@/src/types';
 
 interface AuthPageProps {
@@ -9,31 +10,133 @@ interface AuthPageProps {
 }
 
 export function AuthPage({ onNavigate }: AuthPageProps) {
-  const { updateProfile } = useAppState();
+  const { authStatus, updateProfile } = useAppState();
   const [isSignUp, setIsSignUp] = useState(false);
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('maya.lin@stanford.edu');
-  const [password, setPassword] = useState('duewise-demo-2026');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [emailError, setEmailError] = useState(false);
   const [pwError, setPwError] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [needsConfirmationEmail, setNeedsConfirmationEmail] = useState(false);
+  const [resendingConfirmation, setResendingConfirmation] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [resetMessage, setResetMessage] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validEmail = email.trim().includes('@');
-    const validPw = password.length >= 8;
+    const validPw = password.length >= 6;
     setEmailError(!validEmail);
     setPwError(!validPw);
+    setAuthError(null);
+    setAuthNotice(null);
+    setResetMessage(false);
+    setNeedsConfirmationEmail(false);
     if (!validEmail || !validPw) return;
 
-    if (isSignUp && fullName.trim()) {
-      updateProfile({
-        fullName: fullName.trim(),
+    const supabaseClient = getSupabaseClient();
+    if (!supabaseClient) {
+      setAuthError(
+        'Supabase authentication is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (isSignUp) {
+        const { data, error } = await supabaseClient.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              full_name: fullName.trim() || undefined,
+            },
+          },
+        });
+        if (error) {
+          setAuthError(error.message);
+          return;
+        }
+        if (fullName.trim()) {
+          updateProfile({
+            fullName: fullName.trim(),
+            email: email.trim(),
+          });
+        }
+        if (!data.session) {
+          setNeedsConfirmationEmail(true);
+          setAuthNotice(
+            'Account created! Supabase requires email confirmation before signing in. Please open the confirmation link sent to your inbox, then sign in.'
+          );
+          return;
+        }
+      } else {
+        const { error } = await supabaseClient.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) {
+          if (error.message.toLowerCase().includes('email not confirmed')) {
+            setNeedsConfirmationEmail(true);
+          }
+          setAuthError(error.message);
+          return;
+        }
+      }
+      onNavigate('dashboard');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    const supabaseClient = getSupabaseClient();
+    if (!supabaseClient || !email.trim().includes('@')) {
+      setAuthError('Enter your email address above to resend the confirmation link.');
+      return;
+    }
+    setResendingConfirmation(true);
+    setAuthError(null);
+    try {
+      const { error } = await supabaseClient.auth.resend({
+        type: 'signup',
         email: email.trim(),
       });
+      if (error) {
+        setAuthError(error.message);
+        return;
+      }
+      setAuthNotice(`Confirmation email resent to ${email.trim()}.`);
+    } finally {
+      setResendingConfirmation(false);
     }
-    onNavigate('dashboard');
+  };
+
+  const handleForgotPassword = async () => {
+    setAuthError(null);
+    setAuthNotice(null);
+    setResetMessage(false);
+    const supabaseClient = getSupabaseClient();
+    if (!email.trim().includes('@')) {
+      setEmailError(true);
+      return;
+    }
+    if (!supabaseClient) {
+      setAuthError('Supabase is not configured yet.');
+      return;
+    }
+    const { error } = await supabaseClient.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: window.location.origin,
+    });
+    if (error) {
+      setAuthError(error.message);
+      return;
+    }
+    setResetMessage(true);
   };
 
   return (
@@ -70,6 +173,12 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
             </p>
           </div>
 
+          {!authStatus.supabaseConfigured && (
+            <div className="p-3 rounded bg-warning-container text-on-warning-container font-body text-body-sm">
+              Supabase client credentials are missing. Check your environment configuration.
+            </div>
+          )}
+
           {/* Mode Switcher Tabs */}
           <div
             role="tablist"
@@ -80,7 +189,11 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
               role="tab"
               type="button"
               aria-selected={!isSignUp}
-              onClick={() => setIsSignUp(false)}
+              onClick={() => {
+                setIsSignUp(false);
+                setAuthError(null);
+                setAuthNotice(null);
+              }}
               className={
                 !isSignUp
                   ? 'py-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-sm font-label text-label-lg transition-colors duration-150 dw-focus'
@@ -93,7 +206,11 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
               role="tab"
               type="button"
               aria-selected={isSignUp}
-              onClick={() => setIsSignUp(true)}
+              onClick={() => {
+                setIsSignUp(true);
+                setAuthError(null);
+                setAuthNotice(null);
+              }}
               className={
                 isSignUp
                   ? 'py-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-sm font-label text-label-lg transition-colors duration-150 dw-focus'
@@ -114,7 +231,8 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
                   type="text"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Maya Lin"
+                  placeholder="Alex Rivera"
+                  autoComplete="name"
                   className="w-full px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
                 />
               </label>
@@ -131,9 +249,13 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
                 <input
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (emailError) setEmailError(false);
+                  }}
                   placeholder="you@university.edu"
                   inputMode="email"
+                  autoComplete="email"
                   className="w-full pl-10 pr-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
                 />
               </div>
@@ -151,7 +273,7 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setResetMessage(true)}
+                  onClick={handleForgotPassword}
                   className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                 >
                   Forgot password?
@@ -164,9 +286,13 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
                 <input
                   type={showPw ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  className="w-full pl-10 pr-10 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (pwError) setPwError(false);
+                  }}
+                  placeholder="Enter at least 6 characters"
+                  autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                  className="w-full pl-10 pr-10 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
                 />
                 <button
                   type="button"
@@ -179,7 +305,7 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
               </div>
               {pwError && (
                 <span role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error">
-                  Password must be at least 8 characters.
+                  Password must be at least 6 characters.
                 </span>
               )}
               {resetMessage && (
@@ -189,46 +315,43 @@ export function AuthPage({ onNavigate }: AuthPageProps) {
               )}
             </label>
 
+            {authError && (
+              <p role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error">
+                {authError}
+              </p>
+            )}
+            {authNotice && (
+              <p className="font-body text-body-sm text-success">{authNotice}</p>
+            )}
+            {needsConfirmationEmail && (
+              <button
+                type="button"
+                onClick={handleResendConfirmation}
+                disabled={resendingConfirmation}
+                className="self-start font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline disabled:opacity-60"
+              >
+                {resendingConfirmation ? 'Sending confirmation...' : 'Resend confirmation email'}
+              </button>
+            )}
+
             <button
               type="submit"
-              className="w-full mt-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-150 dw-focus"
+              disabled={submitting}
+              className="w-full mt-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 disabled:opacity-60 transition-opacity duration-150 dw-focus"
             >
-              {isSignUp ? 'Create DueWise account' : 'Sign in to DueWise'}
+              {submitting
+                ? 'Authenticating...'
+                : isSignUp
+                  ? 'Create DueWise account'
+                  : 'Sign in to DueWise'}
             </button>
           </form>
-
-          <div className="relative flex items-center justify-center">
-            <div className="border-t border-light-outline-variant dark:border-dark-outline-variant w-full" />
-            <span className="px-3 bg-light-surface-container-lowest dark:bg-dark-surface-container font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
-              or continue with
-            </span>
-            <div className="border-t border-light-outline-variant dark:border-dark-outline-variant w-full" />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate('dashboard')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high font-label text-label-md transition-colors duration-150 dw-focus"
-            >
-              <Icon name="account_circle" className="text-[18px]" />
-              <span>Google SSO</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('dashboard')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high font-label text-label-md transition-colors duration-150 dw-focus"
-            >
-              <Icon name="badge" className="text-[18px]" />
-              <span>Campus ID</span>
-            </button>
-          </div>
         </div>
       </main>
 
       <footer className="max-w-5xl w-full mx-auto text-center">
         <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          Protected by campus SSO &amp; encrypted session storage.
+          Protected by Supabase Authentication &amp; Row Level Security.
         </p>
       </footer>
     </div>

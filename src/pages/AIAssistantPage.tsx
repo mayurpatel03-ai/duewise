@@ -1,8 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/src/components/common/Icon';
 import { AppShell } from '@/src/components/layout/AppShell';
 import { useAppState } from '@/src/context/AppStateContext';
+import {
+  fetchIntegrationStatus,
+  sendStudyCoachMessage,
+  type IntegrationStatus,
+  type StudyBlockSuggestion,
+} from '@/src/services/aiAssistantService';
 import type { AppRoute, CourseCode } from '@/src/types';
+import { toIsoDate } from '@/src/utils/dateUtils';
 
 interface AIAssistantPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -12,87 +19,297 @@ interface ChatMessage {
   id: string;
   sender: 'user' | 'assistant';
   text: string;
-  hasPlan?: boolean;
+  timestamp: string;
+  priorityRecommendation?: string;
+  studyBlocks?: StudyBlockSuggestion[];
+  blocksAdded?: boolean;
 }
 
-const PROMPT_CHIPS = [
-  'Plan my next 48 hours',
-  'Break down CS-301 DP Set 4',
-  'Balance finals week workload',
+interface SuggestedQuestionCard {
+  id: string;
+  title: string;
+  subtitle: string;
+  prompt: string;
+  icon: string;
+}
+
+const CHAT_STORAGE_PREFIX = 'duewise_ai_chat_v2_';
+
+const SUGGESTED_CARDS: SuggestedQuestionCard[] = [
+  {
+    id: 'first',
+    title: 'What should I complete first?',
+    subtitle: 'Rank tasks by urgency & effort',
+    prompt:
+      'Which assignment should I complete first based on due dates, priority levels, and estimated hours?',
+    icon: 'flag',
+  },
+  {
+    id: 'daily',
+    title: 'Generate daily study plan',
+    subtitle: 'Focused blocks with short breaks',
+    prompt:
+      'Create a realistic daily study plan for today with focused study blocks and breaks.',
+    icon: 'today',
+  },
+  {
+    id: 'weekly',
+    title: 'Build weekly study schedule',
+    subtitle: 'Balance load across the week',
+    prompt:
+      'Generate a balanced weekly study schedule across all my active assignments within my weekly target hours.',
+    icon: 'date_range',
+  },
+  {
+    id: 'urgent',
+    title: 'Urgent & overdue check',
+    subtitle: 'Spot tight 48-hour deadlines',
+    prompt:
+      'Identify any urgent, overdue, or 48-hour deadlines and tell me how to handle them.',
+    icon: 'warning',
+  },
+  {
+    id: 'allocation',
+    title: 'Time allocation guide',
+    subtitle: 'Split large tasks by hours',
+    prompt:
+      'Recommend how much time to allocate to each subject based on my estimated assignment hours.',
+    icon: 'schedule',
+  },
+  {
+    id: 'progress',
+    title: 'Progress & study tips',
+    subtitle: 'Completion summary & focus habits',
+    prompt:
+      'How am I doing on assignment progress, and what productivity tips fit my current workload?',
+    icon: 'insights',
+  },
 ];
 
+function createWelcomeMessage(activeCount: number, remainingHours: number): ChatMessage {
+  const summary =
+    activeCount === 0
+      ? 'You currently have 0 active assignments in your planner. Add a deadline anytime, or ask me how to organize your study week.'
+      : `You currently have ${activeCount} active ${
+          activeCount === 1 ? 'assignment' : 'assignments'
+        } (${remainingHours.toFixed(1)}h estimated remaining). Ask me what to tackle first, request a daily or weekly study schedule, or pick a quick card below.`;
+
+  return {
+    id: 'welcome-msg',
+    sender: 'assistant',
+    text: `Hi! I'm your DueWise AI Assistant.\n\n${summary}`,
+    timestamp: 'Ready',
+  };
+}
+
+function formatNowTime(): string {
+  try {
+    return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return 'Just now';
+  }
+}
+
+function getChatStorageKey(userId: string | null): string {
+  return `${CHAT_STORAGE_PREFIX}${userId ?? 'guest'}`;
+}
+
+function loadSavedMessages(
+  userId: string | null,
+  activeCount: number,
+  remainingHours: number
+): ChatMessage[] {
+  try {
+    localStorage.removeItem('duewise_ai_chat_v1');
+    const raw = localStorage.getItem(getChatStorageKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw) as ChatMessage[];
+      if (Array.isArray(parsed)) {
+        const valid = parsed.filter(
+          (m) =>
+            m &&
+            (m.sender === 'user' || m.sender === 'assistant') &&
+            typeof m.text === 'string' &&
+            m.text.trim().length > 0
+        );
+        if (valid.length > 0) {
+          return valid;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return [createWelcomeMessage(activeCount, remainingHours)];
+}
+
 export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
-  const { assignments, addStudyBlocks } = useAppState();
+  const {
+    assignments,
+    courses,
+    profile,
+    preferences,
+    semesterStats,
+    authStatus,
+    addStudyBlocks,
+  } = useAppState();
+
+  const activeCount = useMemo(
+    () => assignments.filter((a) => a.status !== 'completed').length,
+    [assignments]
+  );
+
+  const [messages, setMessages] = useState<ChatMessage[]>(() =>
+    loadSavedMessages(authStatus.userId, activeCount, semesterStats.activeHoursRemaining)
+  );
   const [input, setInput] = useState('');
-  const [blocksAdded, setBlocksAdded] = useState(false);
+  const [isTyping, setIsTyping] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
+  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'm1',
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const prevUserIdRef = useRef<string | null>(authStatus.userId);
+
+  useEffect(() => {
+    if (prevUserIdRef.current !== authStatus.userId) {
+      prevUserIdRef.current = authStatus.userId;
+      setMessages(
+        loadSavedMessages(authStatus.userId, activeCount, semesterStats.activeHoursRemaining)
+      );
+      setApiError(null);
+      setLastFailedPrompt(null);
+    }
+  }, [authStatus.userId, activeCount, semesterStats.activeHoursRemaining]);
+
+  useEffect(() => {
+    if (!authStatus.syncing && messages.length === 1 && messages[0]?.id === 'welcome-msg') {
+      setMessages([createWelcomeMessage(activeCount, semesterStats.activeHoursRemaining)]);
+    }
+  }, [activeCount, semesterStats.activeHoursRemaining, authStatus.syncing]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(getChatStorageKey(authStatus.userId), JSON.stringify(messages.slice(-30)));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [messages, authStatus.userId]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchIntegrationStatus()
+      .then((status) => {
+        if (mounted) setIntegrationStatus(status);
+      })
+      .catch(() => {
+        // Non-blocking status check
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, isTyping, apiError]);
+
+  const sendPrompt = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || isTyping) return;
+
+    setApiError(null);
+    setLastFailedPrompt(null);
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
       sender: 'user',
-      text: 'How should I sequence ENG-118, ECON-204, and CS-301 over the next 48 hours without burning out?',
-    },
-    {
-      id: 'm2',
-      sender: 'assistant',
-      text: 'Based on your remaining hours and due times, tackle the quick-win deadline tonight so Monday stays clear for deep analytical work:',
-      hasPlan: true,
-    },
-  ]);
+      text: trimmed,
+      timestamp: formatNowTime(),
+    };
 
-  const activeCount = assignments.filter((a) => a.status !== 'completed').length;
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    setInput('');
+    setIsTyping(true);
+
+    try {
+      const now = new Date();
+      const currentDate = toIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
+      const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+
+      const result = await sendStudyCoachMessage({
+        message: trimmed,
+        history: nextMessages
+          .filter((m) => m.id !== 'welcome-msg')
+          .slice(-10)
+          .map((m) => ({ sender: m.sender, text: m.text })),
+        assignments,
+        courses,
+        weeklyTargetHours: preferences.weeklyTargetHours,
+        studentName: profile.fullName,
+        currentDate,
+        currentTime,
+      });
+
+      const assistantMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        sender: 'assistant',
+        text: result.reply,
+        timestamp: formatNowTime(),
+        priorityRecommendation: result.priorityRecommendation || undefined,
+        studyBlocks: result.studyBlocks.length > 0 ? result.studyBlocks : undefined,
+        blocksAdded: false,
+      };
+
+      setMessages((prev) => [...prev, assistantMsg]);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach DueWise AI right now. Please try again.';
+      setApiError(msg);
+      setLastFailedPrompt(trimmed);
+    } finally {
+      setIsTyping(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed) return;
-
-    const nextActive = assignments.filter((a) => a.status !== 'completed')[0];
-    const replyText = nextActive
-      ? `Based on your ${activeCount} active assignments, prioritize ${nextActive.courseCode} ${nextActive.title} (${nextActive.estimatedHours}h) first, then reserve a 90-minute deep-work block tomorrow morning.`
-      : 'All your active deadlines are complete! Consider previewing Finals Week milestones on your calendar.';
-
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, sender: 'user', text: trimmed },
-      { id: `a-${Date.now() + 1}`, sender: 'assistant', text: replyText },
-    ]);
-    setInput('');
+    void sendPrompt(input);
   };
 
-  const handleAddBlocks = () => {
-    addStudyBlocks([
-      {
-        title: 'ENG-118 Peer Review',
-        courseCode: 'ENG-118' as CourseCode,
-        date: '2026-12-06',
-        timeRange: '4:00 PM – 5:30 PM',
-        hours: 1.5,
-      },
-      {
-        title: 'ECON-204 Policy Brief',
-        courseCode: 'ECON-204' as CourseCode,
-        date: '2026-12-07',
-        timeRange: '9:30 AM – 12:30 PM',
-        hours: 3.0,
-      },
-      {
-        title: 'CS-301 DP Set 4 (Q1–Q2)',
-        courseCode: 'CS-301' as CourseCode,
-        date: '2026-12-07',
-        timeRange: '3:00 PM – 5:00 PM',
-        hours: 2.0,
-      },
-      {
-        title: 'CS-301 DP Set 4 (Q3–Q4)',
-        courseCode: 'CS-301' as CourseCode,
-        date: '2026-12-08',
-        timeRange: '10:00 AM – 12:30 PM',
-        hours: 2.5,
-      },
-    ]);
-    setBlocksAdded(true);
+  const handleClearChat = () => {
+    setApiError(null);
+    setLastFailedPrompt(null);
+    const fresh = [createWelcomeMessage(activeCount, semesterStats.activeHoursRemaining)];
+    setMessages(fresh);
+    inputRef.current?.focus();
   };
+
+  const handleAddBlocksForMessage = (messageId: string, blocks: StudyBlockSuggestion[]) => {
+    addStudyBlocks(
+      blocks.map((b) => ({
+        title: b.title,
+        courseCode: b.courseCode as CourseCode,
+        date: b.date,
+        timeRange: b.timeRange,
+        hours: b.hours,
+      }))
+    );
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, blocksAdded: true } : m))
+    );
+  };
+
+  const supabaseConnected = integrationStatus?.supabaseConnected ?? authStatus.supabaseConfigured;
+  const missingSupabaseVars =
+    integrationStatus?.missingSupabaseEnvVars ?? authStatus.missingEnvVars;
+  const geminiMissing = integrationStatus !== null && !integrationStatus.geminiConfigured;
 
   return (
     <AppShell
@@ -100,133 +317,309 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
       currentRoute="assistant"
       onNavigate={onNavigate}
     >
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-6">
-        <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-            Smart study coach
-          </h1>
-          <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Ask DueWise AI to sequence your week, break down heavy problem sets, or rebalance
-            deadlines.
-          </p>
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+        {/* Page Header + Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">
+              Smart study coach
+            </h1>
+            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Powered by Gemini AI • {activeCount} active{' '}
+              {activeCount === 1 ? 'assignment' : 'assignments'} (
+              {semesterStats.activeHoursRemaining.toFixed(1)}h remaining)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <button
+              type="button"
+              onClick={handleClearChat}
+              disabled={isTyping}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary font-label text-label-md transition-colors duration-150 disabled:opacity-50 dw-focus"
+            >
+              <Icon name="delete_sweep" className="text-[18px]" />
+              <span>Clear chat</span>
+            </button>
+          </div>
         </div>
 
-        {/* Suggested Prompt Chips */}
-        <div className="flex flex-wrap gap-2">
-          {PROMPT_CHIPS.map((chip) => (
+        {/* Honest Supabase / Gemini Configuration Banners */}
+        {!supabaseConnected ? (
+          <section className="p-4 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 text-light-secondary dark:text-dark-secondary shrink-0">
+                <Icon name="database" className="text-[20px]" />
+              </span>
+              <div className="flex flex-col gap-0.5">
+                <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                  Supabase database is not connected yet
+                </p>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  To fetch real student records with Row Level Security, configure{' '}
+                  <span className="font-mono text-mono-sm">
+                    {missingSupabaseVars.length > 0
+                      ? missingSupabaseVars.join(', ')
+                      : 'VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY'}
+                  </span>
+                  .
+                </p>
+              </div>
+            </div>
+          </section>
+        ) : !authStatus.authenticated ? (
+          <section className="p-4 rounded-md bg-warning-container text-on-warning-container border border-warning/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <Icon name="lock" className="text-[20px] shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-0.5">
+                <p className="font-label text-label-md">Sign in required for Supabase records</p>
+                <p className="font-body text-body-sm">
+                  Sign in with your student account so DueWise AI can securely load your personal
+                  assignments.
+                </p>
+              </div>
+            </div>
             <button
-              key={chip}
               type="button"
-              onClick={() => setInput(chip)}
-              className="px-3.5 py-2 rounded-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container font-label text-label-md text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-150 dw-focus"
+              onClick={() => onNavigate('signin')}
+              className="px-3.5 py-2 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-md shrink-0 dw-focus"
             >
-              {chip}
+              Sign in
+            </button>
+          </section>
+        ) : null}
+
+        {geminiMissing && (
+          <section
+            role="status"
+            className="p-4 rounded-md bg-warning-container text-on-warning-container border border-warning/40 flex items-start gap-3"
+          >
+            <Icon name="key_off" className="text-[20px] shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-0.5">
+              <p className="font-label text-label-md">Gemini API key is missing on the server</p>
+              <p className="font-body text-body-sm">
+                Add <span className="font-mono text-mono-sm">GEMINI_API_KEY</span> in{' '}
+                <strong>Settings &gt; Secrets</strong> to generate live AI coaching responses.
+              </p>
+            </div>
+          </section>
+        )}
+
+        {/* Suggested Question Cards */}
+        <section aria-label="Suggested questions" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {SUGGESTED_CARDS.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              disabled={isTyping}
+              onClick={() => void sendPrompt(card.prompt)}
+              className="p-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary text-left flex items-start gap-3 transition-colors duration-150 disabled:opacity-60 dw-card dw-focus"
+            >
+              <span className="w-8 h-8 rounded bg-light-surface-variant dark:bg-dark-surface-variant text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
+                <Icon name={card.icon} className="text-[18px]" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                  {card.title}
+                </p>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                  {card.subtitle}
+                </p>
+              </div>
             </button>
           ))}
-        </div>
+        </section>
 
-        {/* Conversation Thread */}
-        <section className="flex-1 p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-sm flex flex-col gap-5">
+        {/* Empty Assignments Guidance */}
+        {assignments.length === 0 && !authStatus.syncing && (
+          <section className="p-4 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Your assignment list is empty. Add your first syllabus deadline for tailored study plans.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('new-assignment')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-md shrink-0 dw-focus"
+            >
+              <Icon name="add" className="text-[16px]" />
+              <span>Add assignment</span>
+            </button>
+          </section>
+        )}
+
+        {/* Chat History Thread */}
+        <section
+          aria-label="Conversation history"
+          className="flex-1 min-h-[340px] max-h-[540px] overflow-y-auto p-5 sm:p-6 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-sm flex flex-col gap-5"
+        >
           {messages.map((msg) =>
             msg.sender === 'user' ? (
               <div
                 key={msg.id}
-                className="self-end max-w-xl p-4 rounded-md bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary"
+                className="self-end max-w-xl flex flex-col items-end gap-1"
               >
-                <p className="font-body text-body-md">{msg.text}</p>
+                <div className="p-4 rounded-md bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary">
+                  <p className="font-body text-body-md whitespace-pre-wrap">{msg.text}</p>
+                </div>
+                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {msg.timestamp}
+                </span>
               </div>
             ) : (
               <div
                 key={msg.id}
-                className="self-start max-w-2xl p-5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-4"
+                className="self-start max-w-2xl w-full sm:w-auto flex flex-col items-start gap-1"
               >
-                <div className="flex items-center gap-2 text-light-primary dark:text-dark-primary">
-                  <Icon name="auto_awesome" className="text-[18px]" />
-                  <span className="font-label text-label-md">DueWise Study Plan</span>
+                <div className="w-full p-5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-light-primary dark:text-dark-primary">
+                      <Icon name="auto_awesome" className="text-[18px]" />
+                      <span className="font-label text-label-md">DueWise AI Assistant</span>
+                    </div>
+                    <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      {msg.timestamp}
+                    </span>
+                  </div>
+
+                  {msg.priorityRecommendation && (
+                    <div className="p-3 rounded bg-light-surface-variant/60 dark:bg-dark-surface-variant/50 border border-light-outline-variant dark:border-dark-outline-variant flex items-start gap-2.5">
+                      <Icon
+                        name="flag"
+                        className="text-[18px] text-light-primary dark:text-dark-primary shrink-0 mt-0.5"
+                      />
+                      <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                        {msg.priorityRecommendation}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2 font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+                    {msg.text.split('\n\n').map((paragraph, idx) => (
+                      <p key={idx} className="whitespace-pre-line leading-relaxed">
+                        {paragraph}
+                      </p>
+                    ))}
+                  </div>
+
+                  {msg.studyBlocks && msg.studyBlocks.length > 0 && (
+                    <div className="pt-2 flex flex-col gap-3">
+                      <div className="flex flex-col gap-2">
+                        {msg.studyBlocks.map((blk, idx) => (
+                          <div
+                            key={`${blk.date}-${blk.title}-${idx}`}
+                            className="p-3 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                                {idx + 1}. {blk.courseCode} • {blk.title} ({blk.hours.toFixed(1)}h)
+                              </p>
+                              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                {blk.date} • {blk.timeRange}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleAddBlocksForMessage(msg.id, msg.studyBlocks!)}
+                          disabled={msg.blocksAdded}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-75 transition-opacity duration-150 dw-focus"
+                        >
+                          <Icon
+                            name={msg.blocksAdded ? 'check_circle' : 'event_available'}
+                            className="text-[16px]"
+                          />
+                          <span>
+                            {msg.blocksAdded ? 'Added to calendar' : 'Add blocks to calendar'}
+                          </span>
+                        </button>
+
+                        {msg.blocksAdded && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('calendar')}
+                            className="font-label text-label-md text-light-primary dark:text-dark-primary hover:underline rounded dw-focus"
+                          >
+                            Open Calendar →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
-                  {msg.text}
-                </p>
-
-                {msg.hasPlan && (
-                  <>
-                    <div className="flex flex-col gap-2.5">
-                      <div className="p-3 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-3">
-                        <div>
-                          <p className="font-label text-label-md">1. ENG-118 Peer Review (1.5h)</p>
-                          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                            Today, 4:00 PM – 5:30 PM • Submit before dinner
-                          </p>
-                        </div>
-                        <span className="font-mono text-mono-sm text-light-error dark:text-dark-error whitespace-nowrap">
-                          Due tonight
-                        </span>
-                      </div>
-
-                      <div className="p-3 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-3">
-                        <div>
-                          <p className="font-label text-label-md">
-                            2. ECON-204 Policy Brief (3.0h)
-                          </p>
-                          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                            Mon, 9:30 AM – 12:30 PM • 4.5h buffer before 5 PM
-                          </p>
-                        </div>
-                        <span className="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary whitespace-nowrap">
-                          Due Dec 7
-                        </span>
-                      </div>
-
-                      <div className="p-3 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-3">
-                        <div>
-                          <p className="font-label text-label-md">
-                            3. CS-301 DP Problem Set 4 (4.5h split)
-                          </p>
-                          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                            Mon 3–5 PM (Q1–Q2) + Tue 10 AM–12:30 PM (Q3–Q4)
-                          </p>
-                        </div>
-                        <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary whitespace-nowrap">
-                          Due Dec 8
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2">
-                      <button
-                        type="button"
-                        onClick={handleAddBlocks}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 transition-opacity duration-150 dw-focus"
-                      >
-                        <Icon name="event_available" className="text-[16px]" />
-                        <span>
-                          {blocksAdded ? 'Added to December calendar' : 'Add blocks to calendar'}
-                        </span>
-                      </button>
-                    </div>
-                  </>
-                )}
               </div>
             )
           )}
+
+          {/* Visible Loading Indicator While Gemini Generates */}
+          {isTyping && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="self-start max-w-md p-4 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-primary/40 dark:border-dark-primary/40 flex items-center gap-3"
+            >
+              <span className="w-4 h-4 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin shrink-0" />
+              <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                Generating response with DueWise AI...
+              </span>
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary animate-bounce [animation-delay:0ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary animate-bounce [animation-delay:150ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary animate-bounce [animation-delay:300ms]" />
+              </span>
+            </div>
+          )}
+
+          <div ref={threadEndRef} />
         </section>
 
-        {/* Prompt Input */}
+        {/* Pinned API Error Banner (Always Visible Outside Scroll Container) */}
+        {apiError && (
+          <div
+            role="alert"
+            className="p-4 rounded-md bg-light-error-container text-light-on-error-container dark:bg-dark-error-container dark:text-dark-on-error-container flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <Icon name="error" className="text-[20px] shrink-0 mt-0.5" />
+              <p className="font-body text-body-md">{apiError}</p>
+            </div>
+            {lastFailedPrompt && (
+              <button
+                type="button"
+                onClick={() => void sendPrompt(lastFailedPrompt)}
+                className="px-3 py-1.5 rounded bg-light-error text-light-on-error dark:bg-dark-error dark:text-dark-on-error font-label text-label-md shrink-0 hover:opacity-90 dw-focus"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Message Input Bar */}
         <form onSubmit={handleSubmit} className="flex items-center gap-3">
           <input
+            ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask DueWise AI to adjust your schedule..."
+            disabled={isTyping}
+            maxLength={2000}
+            placeholder="Ask DueWise AI what to finish first, or request a daily/weekly plan..."
             aria-label="Ask AI assistant"
-            className="flex-1 px-4 py-3 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none"
+            className="flex-1 px-4 py-3 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none disabled:opacity-60"
           />
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary hover:opacity-90 transition-opacity duration-150 shrink-0 whitespace-nowrap dw-focus"
+            disabled={isTyping || !input.trim()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 shrink-0 whitespace-nowrap dw-focus"
           >
             <Icon name="send" className="text-[18px]" />
-            <span className="font-label text-label-lg">Generate plan</span>
+            <span className="font-label text-label-lg">
+              {isTyping ? 'Sending...' : 'Send'}
+            </span>
           </button>
         </form>
       </main>

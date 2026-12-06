@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppStateProvider } from '@/src/context/AppStateContext';
+import { AppStateProvider, useAppState } from '@/src/context/AppStateContext';
 import { ThemeProvider } from '@/src/context/ThemeContext';
 import { AIAssistantPage } from '@/src/pages/AIAssistantPage';
 import { AnalyticsPage } from '@/src/pages/AnalyticsPage';
@@ -18,6 +18,8 @@ interface RouteState {
   assignmentId?: string;
   prefillDate?: string;
 }
+
+const PUBLIC_ROUTES = new Set<AppRoute>(['landing', 'signin']);
 
 function parseHash(): RouteState {
   const hash = window.location.hash.replace(/^#\/?/, '');
@@ -53,6 +55,7 @@ function toHash(state: RouteState): string {
 
 function AppRouter() {
   const [routeState, setRouteState] = useState<RouteState>(() => parseHash());
+  const { authStatus } = useAppState();
 
   useEffect(() => {
     const onHashChange = () => {
@@ -78,6 +81,36 @@ function AppRouter() {
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
+
+  useEffect(() => {
+    if (authStatus.loading) return;
+    if (authStatus.supabaseConfigured && !authStatus.authenticated && !PUBLIC_ROUTES.has(routeState.route)) {
+      if (window.location.hash !== '#/signin') {
+        window.location.hash = '#/signin';
+      }
+      setRouteState({ route: 'signin' });
+    } else if (authStatus.authenticated && routeState.route === 'signin') {
+      if (window.location.hash !== '#/dashboard') {
+        window.location.hash = '#/dashboard';
+      }
+      setRouteState({ route: 'dashboard' });
+    }
+  }, [authStatus.loading, authStatus.supabaseConfigured, authStatus.authenticated, routeState.route]);
+
+  if (authStatus.loading && !PUBLIC_ROUTES.has(routeState.route)) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface">
+        <div className="w-8 h-8 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin" />
+        <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          Checking your student session...
+        </p>
+      </div>
+    );
+  }
+
+  if (authStatus.supabaseConfigured && !authStatus.authenticated && !PUBLIC_ROUTES.has(routeState.route)) {
+    return <AuthPage onNavigate={handleNavigate} />;
+  }
 
   switch (routeState.route) {
     case 'landing':
