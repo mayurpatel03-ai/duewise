@@ -1,0 +1,274 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-success: #15803D;
+  --color-on-success: #FFFFFF;
+  --color-success-container: #DCFCE7;
+  --color-on-success-container: #14532D;
+
+  --color-warning: #B45309;
+  --color-on-warning: #FFFFFF;
+  --color-warning-container: #FEF3C7;
+  --color-on-warning-container: #78350F;
+
+  --color-light-primary: #004635;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #1B5E4B;
+  --color-light-on-primary-container: #94D5BD;
+  --color-light-secondary: #904D00;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #FE932C;
+  --color-light-on-secondary-container: #663500;
+  --color-light-tertiary: #622D26;
+  --color-light-on-tertiary: #FFFFFF;
+  --color-light-tertiary-container: #7E433B;
+  --color-light-on-tertiary-container: #FFB6AC;
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+  --color-light-background: #F8FAF7;
+  --color-light-on-background: #191C1B;
+  --color-light-surface: #F8FAF7;
+  --color-light-surface-dim: #D8DBD7;
+  --color-light-surface-bright: #F8FAF7;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F2F4F1;
+  --color-light-surface-container: #ECEEEB;
+  --color-light-surface-container-high: #E6E9E5;
+  --color-light-surface-container-highest: #E1E3E0;
+  --color-light-on-surface: #191C1B;
+  --color-light-surface-variant: #DBE5DF;
+  --color-light-on-surface-variant: #404944;
+  --color-light-outline: #707974;
+  --color-light-outline-variant: #BFC9C3;
+  --color-light-inverse-surface: #2E312F;
+  --color-light-inverse-on-surface: #EFF1EE;
+  --color-light-inverse-primary: #93D4BB;
+
+  --color-dark-primary: #93D4BB;
+  --color-dark-on-primary: #00382A;
+  --color-dark-primary-container: #1B5E4B;
+  --color-dark-on-primary-container: #94D5BD;
+  --color-dark-secondary: #FFB77D;
+  --color-dark-on-secondary: #4D2600;
+  --color-dark-secondary-container: #D97707;
+  --color-dark-on-secondary-container: #3C1C00;
+  --color-dark-tertiary: #FFB4A9;
+  --color-dark-on-tertiary: #53211B;
+  --color-dark-tertiary-container: #7E433B;
+  --color-dark-on-tertiary-container: #FFB6AC;
+  --color-dark-error: #FFB4AB;
+  --color-dark-on-error: #690005;
+  --color-dark-error-container: #93000A;
+  --color-dark-on-error-container: #FFDAD6;
+  --color-dark-background: #111412;
+  --color-dark-on-background: #E1E3E0;
+  --color-dark-surface: #111412;
+  --color-dark-surface-dim: #111412;
+  --color-dark-surface-bright: #363A38;
+  --color-dark-surface-container-lowest: #0B0F0D;
+  --color-dark-surface-container-low: #191C1B;
+  --color-dark-surface-container: #1D201F;
+  --color-dark-surface-container-high: #272B29;
+  --color-dark-surface-container-highest: #323634;
+  --color-dark-on-surface: #E1E3E0;
+  --color-dark-surface-variant: #404944;
+  --color-dark-on-surface-variant: #BFC9C3;
+  --color-dark-outline: #89938E;
+  --color-dark-outline-variant: #404944;
+  --color-dark-inverse-surface: #E1E3E0;
+  --color-dark-inverse-on-surface: #2E312F;
+  --color-dark-inverse-primary: #286956;
+
+  --radius-sm: 4px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  --font-display: "Plus Jakarta Sans", sans-serif;
+  --font-headline: "Plus Jakarta Sans", sans-serif;
+  --font-body: "Commissioner", sans-serif;
+  --font-label: "Commissioner", sans-serif;
+  --font-mono: "Reddit Mono", monospace;
+
+  --text-display-lg: 48px;
+  --text-display-lg--line-height: 56px;
+  --text-display-lg--letter-spacing: -0.75px;
+  --text-display-lg--font-weight: 700;
+
+  --text-display-lg-mobile: 32px;
+  --text-display-lg-mobile--line-height: 38px;
+  --text-display-lg-mobile--letter-spacing: -0.5px;
+  --text-display-lg-mobile--font-weight: 700;
+
+  --text-display-md: 36px;
+  --text-display-md--line-height: 44px;
+  --text-display-md--letter-spacing: -0.5px;
+  --text-display-md--font-weight: 700;
+
+  --text-display-md-mobile: 28px;
+  --text-display-md-mobile--line-height: 34px;
+  --text-display-md-mobile--letter-spacing: -0.25px;
+  --text-display-md-mobile--font-weight: 700;
+
+  --text-headline-lg: 28px;
+  --text-headline-lg--line-height: 36px;
+  --text-headline-lg--letter-spacing: -0.25px;
+  --text-headline-lg--font-weight: 600;
+
+  --text-headline-md: 22px;
+  --text-headline-md--line-height: 28px;
+  --text-headline-md--letter-spacing: -0.15px;
+  --text-headline-md--font-weight: 600;
+
+  --text-headline-sm: 18px;
+  --text-headline-sm--line-height: 24px;
+  --text-headline-sm--letter-spacing: 0px;
+  --text-headline-sm--font-weight: 600;
+
+  --text-body-lg: 16px;
+  --text-body-lg--line-height: 24px;
+  --text-body-lg--letter-spacing: 0px;
+  --text-body-lg--font-weight: 400;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 20px;
+  --text-body-md--letter-spacing: 0px;
+  --text-body-md--font-weight: 400;
+
+  --text-body-sm: 12px;
+  --text-body-sm--line-height: 18px;
+  --text-body-sm--letter-spacing: 0.1px;
+  --text-body-sm--font-weight: 400;
+
+  --text-label-lg: 14px;
+  --text-label-lg--line-height: 20px;
+  --text-label-lg--letter-spacing: 0.1px;
+  --text-label-lg--font-weight: 600;
+
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--letter-spacing: 0.25px;
+  --text-label-md--font-weight: 600;
+
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 14px;
+  --text-label-sm--letter-spacing: 0.4px;
+  --text-label-sm--font-weight: 600;
+
+  --text-mono-md: 13px;
+  --text-mono-md--line-height: 18px;
+  --text-mono-md--letter-spacing: 0px;
+  --text-mono-md--font-weight: 500;
+
+  --text-mono-sm: 11px;
+  --text-mono-sm--line-height: 16px;
+  --text-mono-sm--letter-spacing: 0.2px;
+  --text-mono-sm--font-weight: 500;
+}
+
+@utility rounded {
+  border-radius: 8px;
+}
+
+:root {
+  --dw-surface: #F8FAF7;
+  --dw-surface-low: #F2F4F1;
+  --dw-surface-elevated: #FFFFFF;
+  --dw-surface-variant: #DBE5DF;
+  --dw-on-surface: #191C1B;
+  --dw-on-surface-muted: #404944;
+  --dw-primary: #004635;
+  --dw-primary-container: #1B5E4B;
+  --dw-secondary: #904D00;
+  --dw-outline-variant: #BFC9C3;
+  --dw-shadow-card: 0 1px 2px rgba(25, 28, 27, 0.04), 0 4px 12px rgba(25, 28, 27, 0.03);
+  --dw-shadow-card-hover: 0 4px 12px rgba(0, 70, 53, 0.08), 0 1px 3px rgba(25, 28, 27, 0.05);
+  --dw-shadow-elevated: 0 12px 32px rgba(25, 28, 27, 0.10), 0 2px 6px rgba(25, 28, 27, 0.04);
+  --dw-gradient-hero: linear-gradient(135deg, rgba(0, 70, 53, 0.06) 0%, rgba(217, 119, 6, 0.05) 100%);
+  --dw-gradient-banner: linear-gradient(135deg, #004635 0%, #1B5E4B 60%, #286956 100%);
+  --dw-transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dark {
+  --dw-surface: #111412;
+  --dw-surface-low: #191C1B;
+  --dw-surface-elevated: #1D201F;
+  --dw-surface-variant: #404944;
+  --dw-on-surface: #E1E3E0;
+  --dw-on-surface-muted: #BFC9C3;
+  --dw-primary: #93D4BB;
+  --dw-primary-container: #1B5E4B;
+  --dw-secondary: #FFB77D;
+  --dw-outline-variant: #404944;
+  --dw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.20);
+  --dw-shadow-card-hover: 0 6px 18px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(147, 212, 187, 0.18);
+  --dw-shadow-elevated: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --dw-gradient-hero: linear-gradient(135deg, rgba(147, 212, 187, 0.08) 0%, rgba(255, 183, 125, 0.06) 100%);
+  --dw-gradient-banner: linear-gradient(135deg, #191C1B 0%, #1B3B31 60%, #1B5E4B 100%);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+.dw-card {
+  box-shadow: var(--dw-shadow-card);
+  transition: box-shadow var(--dw-transition-fast), border-color var(--dw-transition-fast), transform var(--dw-transition-fast);
+}
+
+.dw-card-interactive:hover {
+  box-shadow: var(--dw-shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.dw-elevated {
+  box-shadow: var(--dw-shadow-elevated);
+}
+
+.dw-gradient-hero {
+  background-image: var(--dw-gradient-hero);
+}
+
+.dw-gradient-banner {
+  background-image: var(--dw-gradient-banner);
+}
+
+.dw-focus:focus-visible {
+  outline: 2px solid var(--dw-primary);
+  outline-offset: 2px;
+}
+
+.dw-bar {
+  transition: opacity var(--dw-transition-fast), transform var(--dw-transition-fast);
+}
+
+.dw-bar:hover {
+  opacity: 0.88;
+  transform: scaleY(1.03);
+  transform-origin: bottom;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dw-card,
+  .dw-card-interactive:hover,
+  .dw-bar {
+    transition: none;
+    transform: none;
+  }
+}

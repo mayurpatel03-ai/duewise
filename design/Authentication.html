@@ -1,0 +1,430 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In — DueWise</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="62dc2e2f324d9a29===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'light-primary': '#004635',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1B5E4B',
+        'light-on-primary-container': '#94D5BD',
+        'light-secondary': '#904D00',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FE932C',
+        'light-on-secondary-container': '#663500',
+        'light-tertiary': '#622D26',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#7E433B',
+        'light-on-tertiary-container': '#FFB6AC',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F8FAF7',
+        'light-on-background': '#191C1B',
+        'light-surface': '#F8FAF7',
+        'light-surface-dim': '#D8DBD7',
+        'light-surface-bright': '#F8FAF7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F2F4F1',
+        'light-surface-container': '#ECEEEB',
+        'light-surface-container-high': '#E6E9E5',
+        'light-surface-container-highest': '#E1E3E0',
+        'light-on-surface': '#191C1B',
+        'light-surface-variant': '#DBE5DF',
+        'light-on-surface-variant': '#404944',
+        'light-outline': '#707974',
+        'light-outline-variant': '#BFC9C3',
+        'light-inverse-surface': '#2E312F',
+        'light-inverse-on-surface': '#EFF1EE',
+        'light-inverse-primary': '#93D4BB',
+        'dark-primary': '#93D4BB',
+        'dark-on-primary': '#00382A',
+        'dark-primary-container': '#1B5E4B',
+        'dark-on-primary-container': '#94D5BD',
+        'dark-secondary': '#FFB77D',
+        'dark-on-secondary': '#4D2600',
+        'dark-secondary-container': '#D97707',
+        'dark-on-secondary-container': '#3C1C00',
+        'dark-tertiary': '#FFB4A9',
+        'dark-on-tertiary': '#53211B',
+        'dark-tertiary-container': '#7E433B',
+        'dark-on-tertiary-container': '#FFB6AC',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#111412',
+        'dark-on-background': '#E1E3E0',
+        'dark-surface': '#111412',
+        'dark-surface-dim': '#111412',
+        'dark-surface-bright': '#363A38',
+        'dark-surface-container-lowest': '#0B0F0D',
+        'dark-surface-container-low': '#191C1B',
+        'dark-surface-container': '#1D201F',
+        'dark-surface-container-high': '#272B29',
+        'dark-surface-container-highest': '#323634',
+        'dark-on-surface': '#E1E3E0',
+        'dark-surface-variant': '#404944',
+        'dark-on-surface-variant': '#BFC9C3',
+        'dark-outline': '#89938E',
+        'dark-outline-variant': '#404944',
+        'dark-inverse-surface': '#E1E3E0',
+        'dark-inverse-on-surface': '#2E312F',
+        'dark-inverse-primary': '#286956',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Reddit Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;family=Reddit+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style data-stitch-original-href="78c90ff0a10d6951===../../styles/duewise.css">/* DueWise — Centralized Design Tokens, Theme Variables & Surface Architecture */
+
+:root {
+  --dw-surface: #F8FAF7;
+  --dw-surface-low: #F2F4F1;
+  --dw-surface-elevated: #FFFFFF;
+  --dw-surface-variant: #DBE5DF;
+  --dw-on-surface: #191C1B;
+  --dw-on-surface-muted: #404944;
+  --dw-primary: #004635;
+  --dw-primary-container: #1B5E4B;
+  --dw-secondary: #904D00;
+  --dw-outline-variant: #BFC9C3;
+  --dw-shadow-card: 0 1px 2px rgba(25, 28, 27, 0.04), 0 4px 12px rgba(25, 28, 27, 0.03);
+  --dw-shadow-card-hover: 0 4px 12px rgba(0, 70, 53, 0.08), 0 1px 3px rgba(25, 28, 27, 0.05);
+  --dw-shadow-elevated: 0 12px 32px rgba(25, 28, 27, 0.10), 0 2px 6px rgba(25, 28, 27, 0.04);
+  --dw-gradient-hero: linear-gradient(135deg, rgba(0, 70, 53, 0.06) 0%, rgba(217, 119, 6, 0.05) 100%);
+  --dw-gradient-banner: linear-gradient(135deg, #004635 0%, #1B5E4B 60%, #286956 100%);
+  --dw-transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dark {
+  --dw-surface: #111412;
+  --dw-surface-low: #191C1B;
+  --dw-surface-elevated: #1D201F;
+  --dw-surface-variant: #404944;
+  --dw-on-surface: #E1E3E0;
+  --dw-on-surface-muted: #BFC9C3;
+  --dw-primary: #93D4BB;
+  --dw-primary-container: #1B5E4B;
+  --dw-secondary: #FFB77D;
+  --dw-outline-variant: #404944;
+  --dw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.20);
+  --dw-shadow-card-hover: 0 6px 18px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(147, 212, 187, 0.18);
+  --dw-shadow-elevated: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --dw-gradient-hero: linear-gradient(135deg, rgba(147, 212, 187, 0.08) 0%, rgba(255, 183, 125, 0.06) 100%);
+  --dw-gradient-banner: linear-gradient(135deg, #191C1B 0%, #1B3B31 60%, #1B5E4B 100%);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+/* Refined SaaS Card Elevation */
+.dw-card {
+  box-shadow: var(--dw-shadow-card);
+  transition: box-shadow var(--dw-transition-fast), border-color var(--dw-transition-fast), transform var(--dw-transition-fast);
+}
+
+.dw-card-interactive:hover {
+  box-shadow: var(--dw-shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.dw-elevated {
+  box-shadow: var(--dw-shadow-elevated);
+}
+
+.dw-gradient-hero {
+  background-image: var(--dw-gradient-hero);
+}
+
+.dw-gradient-banner {
+  background-image: var(--dw-gradient-banner);
+}
+
+/* Accessible Focus Indicator */
+.dw-focus:focus-visible {
+  outline: 2px solid var(--dw-primary);
+  outline-offset: 2px;
+}
+
+/* Subtle Chart Bar Animation */
+.dw-bar {
+  transition: opacity var(--dw-transition-fast), transform var(--dw-transition-fast);
+}
+
+.dw-bar:hover {
+  opacity: 0.88;
+  transform: scaleY(1.03);
+  transform-origin: bottom;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dw-card,
+  .dw-card-interactive:hover,
+  .dw-bar {
+    transition: none;
+    transform: none;
+  }
+}
+</style>
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+  <script>
+    try {
+      if (localStorage.getItem('duewise-theme') === 'dark') {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body class="bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col justify-between gap-6 p-4 sm:p-8">
+
+    <!-- Top Minimal Auth Header -->
+    <header class="max-w-5xl w-full mx-auto flex items-center justify-between">
+      <a href="../landing/LandingPage.html" class="inline-flex items-center gap-2.5">
+        <span class="w-9 h-9 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">school</span>
+        </span>
+        <span class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">DueWise</span>
+      </a>
+
+      <button id="theme-toggle" type="button" aria-label="Toggle color theme" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" class="inline-flex items-center justify-center w-10 h-10 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change">
+        <span id="theme-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">dark_mode</span>
+      </button>
+    </header>
+
+    <!-- Centered Auth Card -->
+    <main class="flex items-center justify-center">
+      <div class="w-full max-w-md p-6 sm:p-8 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant dw-card flex flex-col gap-6">
+        <div class="flex flex-col gap-1.5">
+          <h1 id="auth-heading" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Welcome back</h1>
+          <p id="auth-sub" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Sign in to your Fall 2026 assignment planner.</p>
+        </div>
+
+        <!-- Mode Switcher Tabs -->
+        <div role="tablist" aria-label="Authentication mode" class="grid grid-cols-2 gap-1 p-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant">
+          <button role="tab" id="tab-signin" aria-selected="true" aria-controls="panel-auth" type="button" class="py-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-sm font-label text-label-lg transition-colors duration-state-change">
+            Sign in
+          </button>
+          <button role="tab" id="tab-signup" aria-selected="false" aria-controls="panel-auth" type="button" class="py-2 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change">
+            Create account
+          </button>
+        </div>
+
+        <!-- Auth Form -->
+        <form id="auth-form" novalidate class="flex flex-col gap-4">
+          <div id="name-field" class="hidden">
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-1.5">
+              <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">Full name</span>
+              <input id="full-name" type="text" placeholder="Maya Lin" class="w-full px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none">
+            </label>
+          </div>
+
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex flex-col gap-1.5">
+            <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">University email</span>
+            <div class="relative flex items-center">
+              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 pointer-events-none" aria-hidden="true">mail</span>
+              <input id="email-input" type="email" value="maya.lin@stanford.edu" placeholder="you@university.edu" inputmode="email" aria-describedby="email-error" class="w-full pl-10 pr-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none">
+            </div>
+            <span id="email-error" role="alert" class="hidden font-body text-body-sm text-light-error dark:text-dark-error">Enter a valid university email address.</span>
+          </label>
+
+          <label class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Password</span>
+              <a href="#reset" class="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline">Forgot password?</a>
+            </div>
+            <div class="relative flex items-center">
+              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 pointer-events-none" aria-hidden="true">lock</span>
+              <input id="password-input" type="password" value="••••••••••••" autocomplete="current-password" aria-describedby="password-error" class="w-full pl-10 pr-10 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none">
+              <button id="toggle-pw" type="button" aria-label="Show password" class="absolute right-3 text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface">
+                <span id="pw-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+              </button>
+            </div>
+            <span id="password-error" role="alert" class="hidden font-body text-body-sm text-light-error dark:text-dark-error">Password must be at least 8 characters.</span>
+          </label>
+
+          <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full mt-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary hover:opacity-90 transition-opacity duration-state-change">
+            <span id="submit-label" class="font-label text-label-lg" data-design-text-token="label-lg">Sign in to DueWise</span>
+          </button>
+        </form>
+
+        <div class="relative flex items-center justify-center">
+          <div class="border-t border-light-outline-variant dark:border-dark-outline-variant w-full"></div>
+          <span class="px-3 bg-light-surface-container-lowest dark:bg-dark-surface-container font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">or continue with</span>
+          <div class="border-t border-light-outline-variant dark:border-dark-outline-variant w-full"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <a href="../dashboard/Dashboard.html" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">account_circle</span>
+            <span>Google SSO</span>
+          </a>
+          <a href="../dashboard/Dashboard.html" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">badge</span>
+            <span>Campus ID</span>
+          </a>
+        </div>
+      </div>
+    </main>
+
+    <footer class="max-w-5xl w-full mx-auto text-center">
+      <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Protected by campus SSO &amp; encrypted session storage.</p>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('theme-toggle');
+      var icon = document.getElementById('theme-icon');
+      function syncIcon() {
+        icon.textContent = document.documentElement.classList.contains('dark') ? 'light_mode' : 'dark_mode';
+      }
+      syncIcon();
+      btn.addEventListener('click', function () {
+        var isDark = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('duewise-theme', isDark ? 'dark' : 'light'); } catch (e) {}
+        syncIcon();
+      });
+
+      var tabSignin = document.getElementById('tab-signin');
+      var tabSignup = document.getElementById('tab-signup');
+      var nameField = document.getElementById('name-field');
+      var heading = document.getElementById('auth-heading');
+      var sub = document.getElementById('auth-sub');
+      var submitLabel = document.getElementById('submit-label');
+
+      function setMode(signup) {
+        tabSignin.setAttribute('aria-selected', String(!signup));
+        tabSignup.setAttribute('aria-selected', String(signup));
+        if (signup) {
+          nameField.classList.remove('hidden');
+          heading.textContent = 'Create your student account';
+          sub.textContent = 'Organize your Fall 2026 courses and deadlines.';
+          submitLabel.textContent = 'Create DueWise account';
+          tabSignup.className = 'py-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-sm font-label text-label-lg transition-colors duration-state-change';
+          tabSignin.className = 'py-2 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change';
+        } else {
+          nameField.classList.add('hidden');
+          heading.textContent = 'Welcome back';
+          sub.textContent = 'Sign in to your Fall 2026 assignment planner.';
+          submitLabel.textContent = 'Sign in to DueWise';
+          tabSignin.className = 'py-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-sm font-label text-label-lg transition-colors duration-state-change';
+          tabSignup.className = 'py-2 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change';
+        }
+      }
+      tabSignin.addEventListener('click', function () { setMode(false); });
+      tabSignup.addEventListener('click', function () { setMode(true); });
+
+      var pwInput = document.getElementById('password-input');
+      var togglePw = document.getElementById('toggle-pw');
+      var pwIcon = document.getElementById('pw-icon');
+      togglePw.addEventListener('click', function () {
+        var show = pwInput.type === 'password';
+        pwInput.type = show ? 'text' : 'password';
+        pwIcon.textContent = show ? 'visibility_off' : 'visibility';
+      });
+
+      document.getElementById('auth-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var email = document.getElementById('email-input').value.trim();
+        var pw = pwInput.value;
+        var emailErr = document.getElementById('email-error');
+        var pwErr = document.getElementById('password-error');
+        var valid = true;
+        if (!email || email.indexOf('@') === -1) {
+          emailErr.classList.remove('hidden');
+          valid = false;
+        } else {
+          emailErr.classList.add('hidden');
+        }
+        if (!pw || pw.length < 8) {
+          pwErr.classList.remove('hidden');
+          valid = false;
+        } else {
+          pwErr.classList.add('hidden');
+        }
+        if (valid) {
+          window.location.href = '../dashboard/Dashboard.html';
+        }
+      });
+    })();
+  </script>
+
+
+</body></html>
