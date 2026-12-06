@@ -58,7 +58,7 @@ export async function sendStudyCoachMessage(
     headers.Authorization = `Bearer ${session.access_token}`;
   }
 
-  const res = await fetch('/api/ai/chat', {
+  const res = await fetch('/api/chat', {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -73,10 +73,10 @@ export async function sendStudyCoachMessage(
   }
 
   if (!res.ok) {
+    const plainFallback =
+      rawBody && !rawBody.trim().startsWith('<') && rawBody.length < 240 ? rawBody.trim() : '';
     throw new Error(
-      data.error ||
-        (rawBody && rawBody.length < 240 ? rawBody : '') ||
-        `Request failed (${res.status}). Please try again.`
+      data.error || plainFallback || `Request failed (${res.status}). Please try again.`
     );
   }
 
