@@ -3,9 +3,12 @@ import { Icon } from '@/src/components/common/Icon';
 import { AppShell } from '@/src/components/layout/AppShell';
 import { useAppState } from '@/src/context/AppStateContext';
 import {
+  AIChatError,
   fetchIntegrationStatus,
   sendStudyCoachMessage,
+  type AIChatErrorCode,
   type IntegrationStatus,
+  type RetryStatusUpdate,
   type StudyBlockSuggestion,
 } from '@/src/services/aiAssistantService';
 import type { AppRoute, CourseCode } from '@/src/types';
@@ -164,13 +167,21 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
   );
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [retryStatus, setRetryStatus] = useState<RetryStatusUpdate | null>(null);
+  const [apiNotice, setApiNotice] = useState<{
+    title: string;
+    message: string;
+    code: AIChatErrorCode;
+  } | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const prevUserIdRef = useRef<string | null>(authStatus.userId);
+  const inFlightRef = useRef(false);
+  const lastSubmittedRef = useRef<{ text: string; at: number } | null>(null);
 
   useEffect(() => {
     if (prevUserIdRef.current !== authStatus.userId) {
@@ -178,7 +189,9 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
       setMessages(
         loadSavedMessages(authStatus.userId, activeCount, semesterStats.activeHoursRemaining)
       );
-      setApiError(null);
+      setApiNotice(null);
+      setRetryStatus(null);
+      setCooldownSeconds(0);
       setLastFailedPrompt(null);
     }
   }, [authStatus.userId, activeCount, semesterStats.activeHoursRemaining]);
@@ -212,26 +225,108 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
   }, []);
 
   useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
+
+  useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, isTyping, apiError]);
+  }, [messages, isTyping, retryStatus, apiNotice]);
 
-  const sendPrompt = async (rawText: string) => {
+  const formatNoticeFromError = (err: unknown): {
+    title: string;
+    message: string;
+    code: AIChatErrorCode;
+    cooldown?: number;
+  } => {
+    if (err instanceof AIChatError) {
+      switch (err.errorCode) {
+        case 'DAILY_QUOTA_EXHAUSTED':
+          return {
+            title: 'Daily AI quota reached',
+            message:
+              'This API key has reached its daily Gemini request limit. Please wait for the daily quota reset or switch to a plan with available quota.',
+            code: err.errorCode,
+          };
+        case 'RATE_LIMIT':
+          return {
+            title: 'Too many requests',
+            message: 'Too many requests. Please wait a moment before sending another message.',
+            code: err.errorCode,
+            cooldown: Math.min(15, err.retryAfterSeconds ?? 5),
+          };
+        case 'AUTH_ERROR':
+          return {
+            title: 'Access verification needed',
+            message: err.message,
+            code: err.errorCode,
+          };
+        case 'NETWORK_ERROR':
+          return {
+            title: 'Connection problem',
+            message:
+              'Unable to reach DueWise AI due to a network interruption. Check your connection and try again.',
+            code: err.errorCode,
+          };
+        case 'SERVICE_UNAVAILABLE':
+        case 'MODEL_NOT_FOUND':
+          return {
+            title: 'AI service temporarily unavailable',
+            message: 'AI service is temporarily unavailable. Please try again shortly.',
+            code: err.errorCode,
+          };
+        default:
+          return {
+            title: 'Could not complete request',
+            message: err.message,
+            code: err.errorCode,
+          };
+      }
+    }
+
+    return {
+      title: 'AI service temporarily unavailable',
+      message: 'AI service is temporarily unavailable. Please try again shortly.',
+      code: 'SERVICE_UNAVAILABLE',
+    };
+  };
+
+  const sendPrompt = async (rawText: string, options?: { isManualRetry?: boolean }) => {
     const trimmed = rawText.trim();
-    if (!trimmed || isTyping) return;
+    if (!trimmed || inFlightRef.current || isTyping || cooldownSeconds > 0) return;
 
-    setApiError(null);
+    const nowMs = Date.now();
+    if (
+      !options?.isManualRetry &&
+      lastSubmittedRef.current &&
+      lastSubmittedRef.current.text === trimmed &&
+      nowMs - lastSubmittedRef.current.at < 1500
+    ) {
+      return;
+    }
+
+    inFlightRef.current = true;
+    lastSubmittedRef.current = { text: trimmed, at: nowMs };
+    setApiNotice(null);
+    setRetryStatus(null);
     setLastFailedPrompt(null);
 
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      sender: 'user',
-      text: trimmed,
-      timestamp: formatNowTime(),
-    };
+    let nextHistorySource = messages;
+    if (!options?.isManualRetry) {
+      const userMsg: ChatMessage = {
+        id: `u-${nowMs}`,
+        sender: 'user',
+        text: trimmed,
+        timestamp: formatNowTime(),
+      };
+      nextHistorySource = [...messages, userMsg];
+      setMessages(nextHistorySource);
+      setInput('');
+    }
 
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
-    setInput('');
     setIsTyping(true);
 
     try {
@@ -241,19 +336,26 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
         now.getMinutes()
       ).padStart(2, '0')}`;
 
-      const result = await sendStudyCoachMessage({
-        message: trimmed,
-        history: nextMessages
-          .filter((m) => m.id !== 'welcome-msg')
-          .slice(-10)
-          .map((m) => ({ sender: m.sender, text: m.text })),
-        assignments,
-        courses,
-        weeklyTargetHours: preferences.weeklyTargetHours,
-        studentName: profile.fullName,
-        currentDate,
-        currentTime,
-      });
+      const result = await sendStudyCoachMessage(
+        {
+          message: trimmed,
+          history: nextHistorySource
+            .filter((m) => m.id !== 'welcome-msg')
+            .slice(-6)
+            .map((m) => ({ sender: m.sender, text: m.text })),
+          assignments,
+          courses,
+          weeklyTargetHours: preferences.weeklyTargetHours,
+          studentName: profile.fullName,
+          currentDate,
+          currentTime,
+        },
+        {
+          onRetryStateChange: (status) => {
+            setRetryStatus(status);
+          },
+        }
+      );
 
       const assistantMsg: ChatMessage = {
         id: `a-${Date.now()}`,
@@ -267,13 +369,19 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach DueWise AI right now. Please try again.';
-      setApiError(msg);
+      const notice = formatNoticeFromError(err);
+      setApiNotice({
+        title: notice.title,
+        message: notice.message,
+        code: notice.code,
+      });
+      if (notice.cooldown && notice.cooldown > 0) {
+        setCooldownSeconds(notice.cooldown);
+      }
       setLastFailedPrompt(trimmed);
     } finally {
+      inFlightRef.current = false;
+      setRetryStatus(null);
       setIsTyping(false);
     }
   };
@@ -284,7 +392,10 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
   };
 
   const handleClearChat = () => {
-    setApiError(null);
+    if (inFlightRef.current || isTyping) return;
+    setApiNotice(null);
+    setRetryStatus(null);
+    setCooldownSeconds(0);
     setLastFailedPrompt(null);
     const fresh = [createWelcomeMessage(activeCount, semesterStats.activeHoursRemaining)];
     setMessages(fresh);
@@ -411,7 +522,7 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
             <button
               key={card.id}
               type="button"
-              disabled={isTyping}
+              disabled={isTyping || cooldownSeconds > 0}
               onClick={() => void sendPrompt(card.prompt)}
               className="p-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary text-left flex items-start gap-3 transition-colors duration-150 disabled:opacity-60 dw-card dw-focus"
             >
@@ -554,18 +665,27 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
             )
           )}
 
-          {/* Visible Loading Indicator While Gemini Generates */}
+          {/* Visible Loading & Retry Indicator While Gemini Generates */}
           {isTyping && (
             <div
               role="status"
               aria-live="polite"
-              className="self-start max-w-md p-4 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-primary/40 dark:border-dark-primary/40 flex items-center gap-3"
+              className="self-start max-w-lg p-4 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-primary/40 dark:border-dark-primary/40 flex items-center gap-3"
             >
               <span className="w-4 h-4 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin shrink-0" />
-              <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
-                Generating response with DueWise AI...
-              </span>
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                  {retryStatus
+                    ? retryStatus.message
+                    : 'Generating response with DueWise AI...'}
+                </span>
+                {retryStatus && (
+                  <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Waiting {retryStatus.waitSeconds}s before retrying automatically.
+                  </span>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 ml-auto" aria-hidden="true">
                 <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary animate-bounce [animation-delay:0ms]" />
                 <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary animate-bounce [animation-delay:150ms]" />
                 <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary animate-bounce [animation-delay:300ms]" />
@@ -576,25 +696,68 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
           <div ref={threadEndRef} />
         </section>
 
-        {/* Pinned API Error Banner (Always Visible Outside Scroll Container) */}
-        {apiError && (
+        {/* Calm Status Notification Banner */}
+        {apiNotice && (
           <div
-            role="alert"
-            className="p-4 rounded-md bg-light-error-container text-light-on-error-container dark:bg-dark-error-container dark:text-dark-on-error-container flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            role="status"
+            aria-live="polite"
+            className="p-4 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
-            <div className="flex items-start gap-2.5">
-              <Icon name="error" className="text-[20px] shrink-0 mt-0.5" />
-              <p className="font-body text-body-md">{apiError}</p>
+            <div className="flex items-start gap-3">
+              <span
+                className={`mt-0.5 shrink-0 ${
+                  apiNotice.code === 'AUTH_ERROR'
+                    ? 'text-light-error dark:text-dark-error'
+                    : 'text-light-primary dark:text-dark-primary'
+                }`}
+              >
+                <Icon
+                  name={
+                    apiNotice.code === 'DAILY_QUOTA_EXHAUSTED'
+                      ? 'hourglass_disabled'
+                      : apiNotice.code === 'RATE_LIMIT'
+                        ? 'schedule'
+                        : apiNotice.code === 'NETWORK_ERROR'
+                          ? 'wifi_off'
+                          : apiNotice.code === 'AUTH_ERROR'
+                            ? 'key_off'
+                            : 'info'
+                  }
+                  className="text-[20px]"
+                />
+              </span>
+              <div className="flex flex-col gap-0.5">
+                <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                  {apiNotice.title}
+                </p>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {apiNotice.message}
+                  {cooldownSeconds > 0 ? ` Ready in ${cooldownSeconds}s.` : ''}
+                </p>
+              </div>
             </div>
-            {lastFailedPrompt && (
+
+            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+              {lastFailedPrompt && (
+                <button
+                  type="button"
+                  disabled={isTyping || cooldownSeconds > 0}
+                  onClick={() => void sendPrompt(lastFailedPrompt, { isManualRetry: true })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 dw-focus"
+                >
+                  <Icon name="refresh" className="text-[16px]" />
+                  <span>{cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : 'Retry'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void sendPrompt(lastFailedPrompt)}
-                className="px-3 py-1.5 rounded bg-light-error text-light-on-error dark:bg-dark-error dark:text-dark-on-error font-label text-label-md shrink-0 hover:opacity-90 dw-focus"
+                aria-label="Dismiss notification"
+                onClick={() => setApiNotice(null)}
+                className="p-1.5 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface dw-focus"
               >
-                Retry
+                <Icon name="close" className="text-[18px]" />
               </button>
-            )}
+            </div>
           </div>
         )}
 
@@ -613,12 +776,16 @@ export function AIAssistantPage({ onNavigate }: AIAssistantPageProps) {
           />
           <button
             type="submit"
-            disabled={isTyping || !input.trim()}
+            disabled={isTyping || cooldownSeconds > 0 || !input.trim()}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary hover:opacity-90 disabled:opacity-50 transition-opacity duration-150 shrink-0 whitespace-nowrap dw-focus"
           >
             <Icon name="send" className="text-[18px]" />
             <span className="font-label text-label-lg">
-              {isTyping ? 'Sending...' : 'Send'}
+              {isTyping
+                ? 'Sending...'
+                : cooldownSeconds > 0
+                  ? `Wait (${cooldownSeconds}s)`
+                  : 'Send'}
             </span>
           </button>
         </form>

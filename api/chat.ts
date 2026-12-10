@@ -63,7 +63,39 @@ interface StudyCoachResult {
   studyBlocks: StudyBlockSuggestion[];
 }
 
+type GeminiErrorCode =
+  | 'RATE_LIMIT'
+  | 'DAILY_QUOTA_EXHAUSTED'
+  | 'AUTH_ERROR'
+  | 'SERVICE_UNAVAILABLE'
+  | 'MODEL_NOT_FOUND'
+  | 'BAD_RESPONSE';
+
+class GeminiServiceError extends Error {
+  status: number;
+  errorCode: GeminiErrorCode;
+  retryable: boolean;
+  retryAfterSeconds?: number;
+
+  constructor(options: {
+    message: string;
+    status: number;
+    errorCode: GeminiErrorCode;
+    retryable: boolean;
+    retryAfterSeconds?: number;
+  }) {
+    super(options.message);
+    this.name = 'GeminiServiceError';
+    this.status = options.status;
+    this.errorCode = options.errorCode;
+    this.retryable = options.retryable;
+    this.retryAfterSeconds = options.retryAfterSeconds;
+  }
+}
+
 const GEMINI_MODEL = 'gemini-4-hydrogen';
+const MAX_SERVER_RETRIES = 2;
+const activeRequestsByKey = new Set<string>();
 
 function sendJson(res: VercelResponseLike, statusCode: number, payload: unknown): void {
   if (res.writableEnded) return;
@@ -130,11 +162,6 @@ function getSupabaseConfig(): {
     url: url || null,
     anonKey: anonKey || null,
   };
-}
-
-function isGeminiApiKeyConfigured(): boolean {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -223,7 +250,7 @@ async function fetchAuthenticatedAssignments(
   supabaseUrl: string,
   supabaseAnonKey: string
 ): Promise<
-  | { ok: true; assignments: NormalizedAssignment[] }
+  | { ok: true; userId: string; assignments: NormalizedAssignment[] }
   | { ok: false; status: number; error: string }
 > {
   const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -290,19 +317,19 @@ async function fetchAuthenticatedAssignments(
     };
   });
 
-  return { ok: true, assignments };
+  return { ok: true, userId: userData.user.id, assignments };
 }
 
 function sanitizeAssignments(raw: unknown): NormalizedAssignment[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .slice(0, 100)
+    .slice(0, 60)
     .map((item, index) => ({
       id: typeof item.id === 'string' ? item.id.slice(0, 64) : `item-${index}`,
-      title: typeof item.title === 'string' ? item.title.slice(0, 200) : 'Untitled assignment',
+      title: typeof item.title === 'string' ? item.title.slice(0, 160) : 'Untitled assignment',
       courseCode: typeof item.courseCode === 'string' ? item.courseCode.slice(0, 32) : 'COURSE',
-      courseName: typeof item.courseName === 'string' ? item.courseName.slice(0, 120) : 'Course',
+      courseName: typeof item.courseName === 'string' ? item.courseName.slice(0, 80) : 'Course',
       status:
         item.status === 'completed' || item.status === 'in-progress' || item.status === 'not-started'
           ? item.status
@@ -317,7 +344,7 @@ function sanitizeAssignments(raw: unknown): NormalizedAssignment[] {
       dueDate: typeof item.dueDate === 'string' ? item.dueDate.slice(0, 20) : '',
       dueTime: typeof item.dueTime === 'string' ? item.dueTime.slice(0, 10) : '23:59',
       estimatedHours: Math.max(0.25, Math.min(100, Number(item.estimatedHours) || 1.5)),
-      notes: typeof item.notes === 'string' ? item.notes.slice(0, 500) : '',
+      notes: typeof item.notes === 'string' ? item.notes.slice(0, 200) : '',
     }));
 }
 
@@ -325,10 +352,10 @@ function sanitizeCourses(raw: unknown): CourseSummary[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .slice(0, 40)
+    .slice(0, 25)
     .map((item) => ({
       code: typeof item.code === 'string' ? item.code.slice(0, 32) : 'COURSE',
-      name: typeof item.name === 'string' ? item.name.slice(0, 100) : 'Course',
+      name: typeof item.name === 'string' ? item.name.slice(0, 80) : 'Course',
     }));
 }
 
@@ -344,19 +371,98 @@ function sanitizeHistory(raw: unknown): ChatHistoryTurn[] {
             typeof item.text === 'string'
         )
     )
-    .slice(-12)
+    .slice(-6)
     .map((item) => ({
       sender: item.sender as 'user' | 'assistant',
-      text: (item.text as string).slice(0, 2000),
+      text: (item.text as string).slice(0, 600),
     }));
 }
 
-function isRetryableError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const status = (err as { status?: number }).status;
-  const msg = String((err as { message?: string }).message ?? '').toLowerCase();
+function getRawErrorStatus(err: unknown): number {
+  if (err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number') {
+    return (err as { status: number }).status;
+  }
+  return 0;
+}
+
+function getRawErrorMessage(err: unknown): string {
+  if (err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message;
+  }
+  return String(err ?? '');
+}
+
+function parseRetryAfterSeconds(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+
+  const maybeHeaders =
+    (err as { headers?: { get?: (k: string) => string | null } | Record<string, unknown> }).headers ??
+    (err as { response?: { headers?: { get?: (k: string) => string | null } | Record<string, unknown> } })
+      .response?.headers;
+
+  let headerVal: string | null | undefined;
+  if (maybeHeaders) {
+    if (typeof (maybeHeaders as { get?: unknown }).get === 'function') {
+      headerVal = (maybeHeaders as { get: (k: string) => string | null }).get('retry-after');
+    } else {
+      const rec = maybeHeaders as Record<string, unknown>;
+      const raw = rec['retry-after'] ?? rec['Retry-After'];
+      if (typeof raw === 'string') headerVal = raw;
+    }
+  }
+
+  if (headerVal) {
+    const num = Number(headerVal.trim());
+    if (Number.isFinite(num) && num > 0) {
+      return Math.ceil(num);
+    }
+    const dateMs = Date.parse(headerVal);
+    if (!Number.isNaN(dateMs)) {
+      const diffSec = Math.ceil((dateMs - Date.now()) / 1000);
+      if (diffSec > 0) return diffSec;
+    }
+  }
+
+  const msg = getRawErrorMessage(err);
+  const retryDelayMatch = msg.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  if (retryDelayMatch?.[1]) {
+    const parsed = Math.ceil(Number(retryDelayMatch[1]));
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
+  const humanSecondsMatch = msg.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+  if (humanSecondsMatch?.[1]) {
+    const parsed = Math.ceil(Number(humanSecondsMatch[1]));
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
+  return undefined;
+}
+
+function isDailyQuotaExhausted(err: unknown, retryAfterSeconds?: number): boolean {
+  const msg = getRawErrorMessage(err).toLowerCase();
   return (
-    status === 429 ||
+    msg.includes('generaterequestsperday') ||
+    msg.includes('generate_content_free_tier_requests') ||
+    msg.includes('per day limit') ||
+    msg.includes('perday') ||
+    msg.includes('daily limit') ||
+    (typeof retryAfterSeconds === 'number' && retryAfterSeconds > 300)
+  );
+}
+
+function isTransientRetryableError(err: unknown, retryAfterSeconds?: number): boolean {
+  const status = getRawErrorStatus(err);
+  const msg = getRawErrorMessage(err).toLowerCase();
+
+  if (status === 429 || msg.includes('resource_exhausted') || msg.includes('rate limit')) {
+    if (isDailyQuotaExhausted(err, retryAfterSeconds)) {
+      return false;
+    }
+    return !retryAfterSeconds || retryAfterSeconds <= 4;
+  }
+
+  return (
     status === 500 ||
     status === 502 ||
     status === 503 ||
@@ -364,48 +470,100 @@ function isRetryableError(err: unknown): boolean {
     msg.includes('timeout') ||
     msg.includes('network') ||
     msg.includes('unavailable') ||
-    msg.includes('fetch failed')
+    msg.includes('fetch failed') ||
+    msg.includes('econnreset')
   );
 }
 
-function mapGeminiError(err: unknown): { status: number; message: string } {
-  const status =
-    err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
-      ? (err as { status: number }).status
-      : 500;
-  const rawMessage =
-    err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string'
-      ? (err as { message: string }).message
-      : 'Unexpected error communicating with Gemini AI.';
+function mapGeminiError(err: unknown): GeminiServiceError {
+  if (err instanceof GeminiServiceError) return err;
 
-  if (status === 400 || rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('API key not valid')) {
-    return {
-      status: 400,
-      message: 'The Gemini API key appears invalid. Please verify GEMINI_API_KEY in server environment settings.',
-    };
-  }
-  if (status === 403 || rawMessage.includes('PERMISSION_DENIED')) {
-    return {
+  const status = getRawErrorStatus(err);
+  const rawMessage = getRawErrorMessage(err);
+  const lower = rawMessage.toLowerCase();
+  const retryAfterSeconds = parseRetryAfterSeconds(err);
+
+  if (
+    status === 400 &&
+    (rawMessage.includes('API_KEY_INVALID') || lower.includes('api key not valid'))
+  ) {
+    return new GeminiServiceError({
       status: 403,
-      message: 'Permission denied by Gemini API. Please check GEMINI_API_KEY in server environment settings.',
-    };
+      errorCode: 'AUTH_ERROR',
+      retryable: false,
+      message: 'The server Gemini API key is invalid. Please check your server configuration.',
+    });
   }
-  if (status === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
-    return {
+
+  if (status === 401 || status === 403 || rawMessage.includes('PERMISSION_DENIED')) {
+    return new GeminiServiceError({
+      status: 403,
+      errorCode: 'AUTH_ERROR',
+      retryable: false,
+      message:
+        'Unable to authenticate with the AI service. Please verify the server Gemini API key permissions.',
+    });
+  }
+
+  if (
+    status === 429 ||
+    rawMessage.includes('RESOURCE_EXHAUSTED') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit')
+  ) {
+    if (isDailyQuotaExhausted(err, retryAfterSeconds)) {
+      return new GeminiServiceError({
+        status: 429,
+        errorCode: 'DAILY_QUOTA_EXHAUSTED',
+        retryable: false,
+        retryAfterSeconds,
+        message:
+          'Daily Gemini AI request quota has been reached for this API key. Please wait for the daily quota reset or switch to a plan with available quota.',
+      });
+    }
+
+    return new GeminiServiceError({
       status: 429,
-      message: 'Gemini API rate limit reached. Please wait a moment and try again.',
-    };
+      errorCode: 'RATE_LIMIT',
+      retryable: true,
+      retryAfterSeconds: retryAfterSeconds ?? 5,
+      message: 'Too many requests to the AI service right now. Please wait a moment and try again.',
+    });
   }
+
   if (status === 404 || rawMessage.includes('NOT_FOUND')) {
-    return {
-      status: 502,
-      message: `Configured Gemini model (${GEMINI_MODEL}) was unavailable. Please try again shortly.`,
-    };
+    return new GeminiServiceError({
+      status: 503,
+      errorCode: 'MODEL_NOT_FOUND',
+      retryable: false,
+      message: 'AI service is temporarily unavailable. Please try again shortly.',
+    });
   }
-  return {
+
+  if (
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('timeout') ||
+    lower.includes('network') ||
+    lower.includes('fetch failed')
+  ) {
+    return new GeminiServiceError({
+      status: 503,
+      errorCode: 'SERVICE_UNAVAILABLE',
+      retryable: true,
+      retryAfterSeconds: retryAfterSeconds ?? 3,
+      message: 'AI service is temporarily unavailable. Please try again shortly.',
+    });
+  }
+
+  return new GeminiServiceError({
     status: 502,
-    message: `Unable to reach Gemini AI right now (${rawMessage.slice(0, 140)}). Please try again in a moment.`,
-  };
+    errorCode: 'BAD_RESPONSE',
+    retryable: false,
+    message: 'Unable to generate an AI response right now. Please try again shortly.',
+  });
 }
 
 function extractResponseText(response: GenerateContentResponse): string {
@@ -501,6 +659,42 @@ function parseCoachPayload(rawText: string): StudyCoachResult {
   throw new Error('Gemini returned a response without readable message content.');
 }
 
+function buildCompactAssignmentSnapshot(assignments: NormalizedAssignment[]): string {
+  if (assignments.length === 0) {
+    return 'No assignments saved yet.';
+  }
+
+  const active = assignments.filter((a) => a.status !== 'completed');
+  const completedCount = assignments.length - active.length;
+
+  const compactActive = active.slice(0, 40).map((a) => {
+    const entry: Record<string, unknown> = {
+      title: a.title.slice(0, 120),
+      course: a.courseCode,
+      status: a.status,
+      priority: a.priority,
+      due: `${a.dueDate} ${a.dueTime}`,
+      hours: a.estimatedHours,
+    };
+    const trimmedNotes = a.notes.trim();
+    if (trimmedNotes) {
+      entry.notes = trimmedNotes.slice(0, 140);
+    }
+    return entry;
+  });
+
+  const completedSummary =
+    completedCount > 0
+      ? `Completed: ${completedCount} (${assignments
+          .filter((a) => a.status === 'completed')
+          .slice(0, 8)
+          .map((a) => `${a.courseCode}:${a.title.slice(0, 40)}`)
+          .join(', ')})`
+      : 'Completed: 0';
+
+  return `Active (${active.length}): ${JSON.stringify(compactActive)}\n${completedSummary}`;
+}
+
 async function generateStudyCoachReply(params: {
   message: string;
   history: ChatHistoryTurn[];
@@ -513,72 +707,48 @@ async function generateStudyCoachReply(params: {
 }): Promise<StudyCoachResult> {
   const ai = getGeminiClient();
   if (!ai) {
-    const err = new Error(
-      'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to your server environment variables to enable DueWise AI.'
-    ) as Error & { status?: number };
-    err.status = 503;
-    throw err;
+    throw new GeminiServiceError({
+      status: 503,
+      errorCode: 'AUTH_ERROR',
+      retryable: false,
+      message:
+        'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to your server environment variables to enable DueWise AI.',
+    });
   }
 
-  const assignmentSnapshot =
-    params.assignments.length === 0
-      ? 'No assignments currently saved for this student.'
-      : JSON.stringify(
-          params.assignments.map((a) => ({
-            id: a.id,
-            title: a.title,
-            courseCode: a.courseCode,
-            courseName: a.courseName,
-            status: a.status,
-            priority: a.priority,
-            dueDate: a.dueDate,
-            dueTime: a.dueTime,
-            estimatedHours: a.estimatedHours,
-            notes: a.notes,
-          })),
-          null,
-          2
-        );
-
+  const assignmentSnapshot = buildCompactAssignmentSnapshot(params.assignments);
   const coursesSnapshot =
     params.courses.length === 0
-      ? 'No subjects configured.'
-      : params.courses.map((c) => `${c.code} (${c.name})`).join(', ');
+      ? 'None'
+      : params.courses
+          .slice(0, 20)
+          .map((c) => `${c.code}:${c.name}`)
+          .join(', ');
 
   const systemInstruction = [
-    `You are DueWise AI Assistant, a practical academic productivity coach for university student ${params.studentName}.`,
-    `Current reference date: ${params.currentDate}, current time: ${params.currentTime}.`,
-    `Student weekly study target: ${params.weeklyTargetHours} hours.`,
-    `Enrolled subjects: ${coursesSnapshot}.`,
-    '',
-    'Student Assignments Data (ground truth from Supabase — never invent fake assignments):',
+    `You are DueWise AI Assistant for student ${params.studentName}.`,
+    `Now: ${params.currentDate} ${params.currentTime}. Weekly target: ${params.weeklyTargetHours}h. Subjects: ${coursesSnapshot}.`,
+    'Student assignments (from Supabase; never invent tasks):',
     assignmentSnapshot,
-    '',
-    'Your capabilities and rules:',
-    '1. Recommend which assignment to complete first based on overdue status, closest due date/time, priority level, and estimated hours.',
-    '2. Generate actionable daily study plans with realistic focused sessions (60–120 min blocks with breaks).',
-    '3. Generate balanced weekly study schedules aligned with the weekly target hours.',
-    '4. Clearly flag any urgent or overdue assignments relative to the current date and time.',
-    '5. Recommend exact time allocation based on estimated hours and split large tasks (>2.5h) across sessions.',
-    '6. Answer questions about assignment completion progress, remaining hours, and subject workload accurately using the data above.',
-    '7. Provide concrete, evidence-based productivity advice tailored to the student’s actual deadlines.',
-    '8. If the assignments list is empty, clearly state that no assignments are currently scheduled and offer helpful ways to plan or add deadlines without inventing fake tasks.',
-    '9. ALWAYS populate `reply` with a helpful, non-empty plain-text coaching answer formatted with short paragraphs and numbered or hyphenated lines (avoid raw markdown asterisks `**` or HTML).',
-    '10. Populate `priorityRecommendation` with a concise 1-sentence headline of the top next action (or empty string if no active assignments).',
-    '11. Populate `studyBlocks` ONLY when the student asks for a plan, schedule, time allocation, or task breakdown (otherwise return an empty array `[]`). Each block must use YYYY-MM-DD dates on or after the current reference date and valid courseCode strings from the student’s courses/assignments.',
+    'Rules:',
+    '1. Rank what to do first using overdue status, due date/time, priority, and hours.',
+    '2. Build practical daily (60-120m focus blocks + breaks) or weekly plans aligned to target hours.',
+    '3. Flag overdue/urgent (<48h) deadlines and split >2.5h tasks across sessions.',
+    '4. Answer progress, remaining hours, and workload questions accurately; if empty, state no assignments are scheduled.',
+    '5. Set `reply` to clean plain text (short paragraphs/numbered lines, no `**` markdown/HTML); set `priorityRecommendation` to 1-sentence top action (or ""); populate `studyBlocks` (YYYY-MM-DD >= today, valid courseCode) ONLY when asked for a plan/schedule/breakdown, else `[]`.',
   ].join('\n');
 
   const recentHistory = params.history
-    .slice(-10)
-    .map((turn) => `${turn.sender === 'user' ? 'Student' : 'DueWise AI'}: ${turn.text}`)
+    .slice(-6)
+    .map((turn) => `${turn.sender === 'user' ? 'Student' : 'AI'}: ${turn.text.slice(0, 600)}`)
     .join('\n');
 
   const promptContent = recentHistory
-    ? `Recent conversation:\n${recentHistory}\n\nLatest student question:\n${params.message}`
-    : `Student question:\n${params.message}`;
+    ? `Recent chat:\n${recentHistory}\n\nQuestion:\n${params.message}`
+    : `Question:\n${params.message}`;
 
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt <= MAX_SERVER_RETRIES; attempt++) {
     try {
       const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
@@ -610,7 +780,7 @@ async function generateStudyCoachReply(params: {
                     title: { type: Type.STRING },
                     courseCode: { type: Type.STRING },
                     date: { type: Type.STRING, description: 'YYYY-MM-DD date' },
-                    timeRange: { type: Type.STRING, description: 'e.g., 4:00 PM – 5:30 PM' },
+                    timeRange: { type: Type.STRING, description: 'e.g., 4:00 PM - 5:30 PM' },
                     hours: { type: Type.NUMBER },
                   },
                 },
@@ -633,17 +803,15 @@ async function generateStudyCoachReply(params: {
       return parseCoachPayload(rawText);
     } catch (err) {
       lastError = err;
-      const errMsg = err instanceof Error ? err.message : '';
-      const errStatus =
-        err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
-          ? (err as { status: number }).status
-          : 0;
+      const errStatus = getRawErrorStatus(err);
+      const errMsg = getRawErrorMessage(err);
+      const retryAfterSeconds = parseRetryAfterSeconds(err);
 
       const isSchemaOrFormatIssue =
         errMsg.includes('readable message content') ||
         (errStatus === 400 &&
           !errMsg.includes('API_KEY_INVALID') &&
-          !errMsg.includes('API key not valid'));
+          !errMsg.toLowerCase().includes('api key not valid'));
 
       if (isSchemaOrFormatIssue) {
         try {
@@ -651,7 +819,7 @@ async function generateStudyCoachReply(params: {
             model: GEMINI_MODEL,
             contents: promptContent,
             config: {
-              systemInstruction: `${systemInstruction}\n\nRespond directly in clean, helpful plain text (do not wrap in JSON).`,
+              systemInstruction: `${systemInstruction}\n\nRespond directly in clean plain text (no JSON).`,
               thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             },
           });
@@ -668,39 +836,44 @@ async function generateStudyCoachReply(params: {
         }
       }
 
-      if (attempt < 2 && isRetryableError(err)) {
-        await new Promise((resolve) => setTimeout(resolve, 350 * Math.pow(2, attempt)));
+      if (attempt < MAX_SERVER_RETRIES && isTransientRetryableError(lastError, retryAfterSeconds)) {
+        const headerDelayMs = retryAfterSeconds ? retryAfterSeconds * 1000 : 0;
+        const expBackoffMs = 700 * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
+        const waitMs = Math.min(4000, Math.max(headerDelayMs, expBackoffMs));
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
         continue;
       }
       break;
     }
   }
 
-  console.error('[DueWise /api/chat] Gemini request failed:', lastError);
-  const mapped = mapGeminiError(lastError);
-  const error = new Error(mapped.message) as Error & { status?: number };
-  error.status = mapped.status;
-  throw error;
+  console.error('[DueWise /api/chat] Gemini request failed:', {
+    status: getRawErrorStatus(lastError),
+    message: getRawErrorMessage(lastError).slice(0, 300),
+  });
+  throw mapGeminiError(lastError);
 }
 
 export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
 ): Promise<void> {
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.setHeader('Allow', 'POST, OPTIONS');
+    res.end();
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST, OPTIONS');
+    sendJson(res, 405, { error: 'Method not allowed. Send a POST request with JSON body.' });
+    return;
+  }
+
+  let lockKey: string | null = null;
+
   try {
-    if (req.method === 'OPTIONS') {
-      res.statusCode = 204;
-      res.setHeader('Allow', 'POST, OPTIONS');
-      res.end();
-      return;
-    }
-
-    if (req.method !== 'POST') {
-      res.setHeader('Allow', 'POST, OPTIONS');
-      sendJson(res, 405, { error: 'Method not allowed. Send a POST request with JSON body.' });
-      return;
-    }
-
     let body: Record<string, unknown>;
     try {
       body = await readJsonBody(req);
@@ -732,6 +905,7 @@ export default async function handler(
     const authHeader = getHeaderValue(req.headers?.authorization);
     let assignments: NormalizedAssignment[] = [];
     let dataSource: 'supabase' | 'local-preview' = 'local-preview';
+    let userScope = 'guest';
 
     if (supabaseConfig.connected && supabaseConfig.url && supabaseConfig.anonKey) {
       const authResult = await fetchAuthenticatedAssignments(
@@ -740,17 +914,16 @@ export default async function handler(
         supabaseConfig.anonKey
       );
       if (!authResult.ok) {
-        console.warn('[DueWise /api/chat] Auth/Supabase rejection:', {
-          status: authResult.status,
-          error: authResult.error,
-        });
         sendJson(res, authResult.status, {
           error: authResult.error,
+          errorCode: authResult.status === 401 ? 'AUTH_ERROR' : 'SERVICE_UNAVAILABLE',
+          retryable: false,
           supabaseConnected: true,
           requiresAuth: authResult.status === 401,
         });
         return;
       }
+      userScope = authResult.userId;
       assignments = authResult.assignments.map((a) => ({
         ...a,
         courseName: courseNameMap.get(a.courseCode.toLowerCase()) ?? a.courseName,
@@ -759,6 +932,20 @@ export default async function handler(
     } else {
       assignments = sanitizeAssignments(body.assignments);
     }
+
+    lockKey = userScope;
+    if (activeRequestsByKey.has(lockKey)) {
+      res.setHeader('Retry-After', '2');
+      sendJson(res, 429, {
+        error: 'A response is already being generated. Please wait a moment.',
+        errorCode: 'RATE_LIMIT',
+        retryable: true,
+        retryAfterSeconds: 2,
+      });
+      lockKey = null;
+      return;
+    }
+    activeRequestsByKey.add(lockKey);
 
     const history = sanitizeHistory(body.history);
     const weeklyTargetHours = Math.max(1, Math.min(80, Number(body.weeklyTargetHours) || 20));
@@ -785,12 +972,6 @@ export default async function handler(
         ? body.currentTime
         : defaultTime;
 
-    console.info('[DueWise /api/chat] Invoking Gemini:', {
-      dataSource,
-      assignmentCount: assignments.length,
-      geminiConfigured: isGeminiApiKeyConfigured(),
-    });
-
     const result = await generateStudyCoachReply({
       message,
       history,
@@ -803,9 +984,10 @@ export default async function handler(
     });
 
     if (!result.reply || !result.reply.trim()) {
-      console.error('[DueWise /api/chat] Gemini returned empty reply');
       sendJson(res, 502, {
-        error: 'Gemini returned an empty response. Please try asking again.',
+        error: 'AI returned an empty response. Please try again.',
+        errorCode: 'BAD_RESPONSE',
+        retryable: true,
       });
       return;
     }
@@ -816,13 +998,28 @@ export default async function handler(
       supabaseConnected: supabaseConfig.connected,
     });
   } catch (err) {
-    const status =
-      err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
-        ? (err as { status: number }).status
-        : 500;
-    const errorMessage =
-      err instanceof Error ? err.message : 'Unable to generate AI response right now.';
-    console.error('[DueWise /api/chat] Handler error:', { status, errorMessage });
-    sendJson(res, status, { error: errorMessage });
+    if (err instanceof GeminiServiceError) {
+      if (err.retryAfterSeconds && err.retryAfterSeconds > 0 && err.status === 429) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      }
+      sendJson(res, err.status, {
+        error: err.message,
+        errorCode: err.errorCode,
+        retryable: err.retryable,
+        retryAfterSeconds: err.retryAfterSeconds,
+      });
+      return;
+    }
+
+    console.error('[DueWise /api/chat] Unexpected error:', err);
+    sendJson(res, 503, {
+      error: 'AI service is temporarily unavailable. Please try again shortly.',
+      errorCode: 'SERVICE_UNAVAILABLE',
+      retryable: true,
+    });
+  } finally {
+    if (lockKey) {
+      activeRequestsByKey.delete(lockKey);
+    }
   }
 }
