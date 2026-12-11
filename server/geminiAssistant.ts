@@ -558,9 +558,18 @@ export async function generateStudyCoachReply(
     }
   }
 
-  console.error('[DueWise AI] Gemini request failed:', {
-    status: getRawErrorStatus(lastError),
-    message: getRawErrorMessage(lastError).slice(0, 300),
-  });
-  throw mapGeminiError(lastError);
+  const mapped = mapGeminiError(lastError);
+  if (mapped.status === 429) {
+    console.warn('[DueWise AI] Gemini quota/rate limit:', {
+      errorCode: mapped.errorCode,
+      retryAfterSeconds: mapped.retryAfterSeconds,
+    });
+  } else {
+    console.error('[DueWise AI] Gemini request failed:', {
+      status: getRawErrorStatus(lastError),
+      errorCode: mapped.errorCode,
+      message: getRawErrorMessage(lastError).slice(0, 300),
+    });
+  }
+  throw mapped;
 }

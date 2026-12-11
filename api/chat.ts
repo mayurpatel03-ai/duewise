@@ -847,11 +847,20 @@ async function generateStudyCoachReply(params: {
     }
   }
 
-  console.error('[DueWise /api/chat] Gemini request failed:', {
-    status: getRawErrorStatus(lastError),
-    message: getRawErrorMessage(lastError).slice(0, 300),
-  });
-  throw mapGeminiError(lastError);
+  const mapped = mapGeminiError(lastError);
+  if (mapped.status === 429) {
+    console.warn('[DueWise /api/chat] Gemini quota/rate limit:', {
+      errorCode: mapped.errorCode,
+      retryAfterSeconds: mapped.retryAfterSeconds,
+    });
+  } else {
+    console.error('[DueWise /api/chat] Gemini request failed:', {
+      status: getRawErrorStatus(lastError),
+      errorCode: mapped.errorCode,
+      message: getRawErrorMessage(lastError).slice(0, 300),
+    });
+  }
+  throw mapped;
 }
 
 export default async function handler(
